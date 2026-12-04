@@ -13,6 +13,7 @@ import process from 'node:process'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fetch as undiciFetch, ProxyAgent } from 'undici'
+import { graphBuildPlugin } from './scripts/graphBuildPlugin'
 
 /**
  * Allow-list for proxy targets.
@@ -619,7 +620,7 @@ function aiSearchDynamicProxyPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   // React fast-refresh + JSX transform.
-  plugins: [react(), aiSearchDynamicProxyPlugin(), acaLocalDeployPlugin()],
+  plugins: [react(), aiSearchDynamicProxyPlugin(), acaLocalDeployPlugin(), graphBuildPlugin()],
 
   // Build-time chunking.
   // NOTE: Be conservative with manual chunking to avoid circular chunk dependencies

@@ -278,6 +278,28 @@ A browser-integrated Python development environment for building, testing, and d
 - **Graph document editing**: Edit in a form or JSON, preview changes, and review diffs before saving to unmanaged indexes
 - **Ontology editing**: Edit JSON-LD types and relationships and apply them to an existing Blob source with a reprocessing-enabled cache
 
+### Knowledge Graph Builder
+
+Open **Tools → Builders → Knowledge Graph Builder**, or choose **Build a graph** in the Playground. The separate builder tab reviews the plan, tracks the job, and opens a verified graph in the Playground. It does not configure topic retrieval.
+
+- **Entity graph**: Use an existing Blob container and inline JSON-LD. Sign in to Azure CLI with permission to read the storage configuration. Foundry IQ synchronizes and extracts the new knowledge source. See the [entity graph prerequisites](https://learn.microsoft.com/azure/search/agentic-knowledge-source-how-to-entity-graph#prerequisites).
+- **Topic graph**: Use Windows x64, an existing development index with stored chunk embeddings, and the official Topic Graph runtime. Extract the [pinned Foundry IQ Skills release](https://github.com/microsoft/azure-skills/archive/7847020998043c6231929b364c35393b7cdab270.zip), run `bootstrap.py setup topicgraph` with Python 3.12–3.14, then follow the official [`download-native` instructions](https://github.com/microsoft/azure-skills/blob/7847020998043c6231929b364c35393b7cdab270/.github/plugins/foundry-iq-skills/skills/foundry-iq/workflows/graph/topic-graph-build/references/native-runtime.md). The builder does not install it for you.
+
+**Enable it.** Start the development server with `npm run dev:graph` instead of `npm run dev`. The builder runs only on a loopback connection, with a Microsoft Entra ID Search profile (`2026-11-01-preview`). Existing graphs can be explored with a normal `npm run dev`.
+
+**Topic graph setup (once).** Create `.env.graph.local` at the repository root (Git ignores `*.local`):
+
+```dotenv
+FOUNDRY_IQ_PLUGIN_ROOT=D:\tools\foundry-iq-skills
+FOUNDRY_IQ_PYTHON=C:\Python312\python.exe
+```
+
+`FOUNDRY_IQ_PLUGIN_ROOT` is the extracted `foundry-iq-skills` folder that contains `graph`; `FOUNDRY_IQ_PYTHON` is the absolute path of the Python used for `bootstrap.py setup topicgraph`. The builder shows these steps when something is missing.
+
+**Models.** Chat and embedding models are picked from your **LLM Settings** profiles (Azure OpenAI only). Only each profile's endpoint and deployment name are used; keys and tokens are not. Profiles do not store the model name, so it is prefilled only when the deployment is named after the model; otherwise enter it.
+
+**Topic graph form.** The inputs are grouped as Source index (index, key, text, vector and source reference fields, and the embedding model of the source vectors, which is read from the index's vectorizer when defined), Topic index to create, Model that names the topics, and Azure location.
+
 ### Eval Dataset Generator
 - **LLM-powered evaluation dataset generation**: Automatically generate Search Parameter AutoTuning-compatible JSONL evaluation datasets from real documents in your Azure AI Search index
 - **Two generation modes**:

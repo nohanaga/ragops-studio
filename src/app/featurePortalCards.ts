@@ -65,6 +65,13 @@ export const CATEGORY_META: Record<CardCategory, { labelJa: string; labelEn: str
 
 export const PORTAL_CARDS: PortalCard[] = [
   {
+    id: 'knowledge-graph-builder', icon: 'diagram-3', category: 'builder',
+    titleJa: 'Knowledge Graph Builder', titleEn: 'Knowledge Graph Builder',
+    descJa: 'トピックグラフまたはエンティティグラフを構築し、検証結果を Playground で開きます。',
+    descEn: 'Build a topic or entity graph, then verify and open it in the Playground.',
+    action: 'openKnowledgeGraphBuilder',
+  },
+  {
     id: 'knowledge-graph-playground', icon: 'diagram-3', category: 'devtool',
     titleJa: 'Knowledge Graph Playground', titleEn: 'Knowledge Graph Playground',
     descJa: 'トピック / エンティティグラフの取得、草案編集、可視化、GQL 検索。Ontology Editor と連携します。',

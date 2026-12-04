@@ -71,13 +71,14 @@ const treeStyle = (layout: TreeLayout, visibleLeaves: number): CSSProperties => 
  * share the loaded hierarchy, the overlaid chunks and the selection. The hierarchy is read from the whole topic index,
  * not from the (possibly limited or filtered) documents that the graph view shows. Chunks are read only when the user asks.
  */
-export function TopicHierarchyView({ profile, indexName, definition, language, theme, view }: {
+export function TopicHierarchyView({ profile, indexName, definition, language, theme, view, allowChunkOverlay = true }: {
   profile: ConnectionProfile | null
   indexName: string
   definition: JsonObject
   language: Language
   theme: ThemePreference
   view: 'wheel' | 'tree'
+  allowChunkOverlay?: boolean
 }) {
   const t = (key: TranslationKey) => translations[language][key]
   const colors = useTopicChartColors(theme)
@@ -301,7 +302,7 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
             </button>
           </div>
         </div>}
-      <div className="actions actions--tight">
+      {allowChunkOverlay && <div className="actions actions--tight">
         {chunkState.status === 'ready'
           ? <button type="button" className="btn btn--secondary btn--sm" aria-pressed={showChunks} onClick={toggleChunks}>
             <i className={`bi ${showChunks ? 'bi-eye-slash' : 'bi-eye'} icon--mr6`} aria-hidden="true" />{t(showChunks ? 'kgWheelHideChunks' : 'kgWheelShowChunks')}
@@ -310,7 +311,7 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
             <i className={`bi ${chunkState.status === 'loading' ? 'bi-arrow-repeat spin' : 'bi-layers'} icon--mr6`} aria-hidden="true" />
             {t(chunkState.status === 'loading' ? 'kgWheelChunksLoading' : 'kgWheelLoadChunks')}
           </button>}
-      </div>
+      </div>}
     </div>
     {loading && <div className="field__hint" role="status"><i className="bi bi-arrow-repeat spin icon--mr6" aria-hidden="true" />{t('kgWheelLoading')}</div>}
     {failure && <div className="notice notice--error" role="alert">{describe(failure)}</div>}

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:graph": "vite --mode graph",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "gen:synonymmap": "node scripts/generateSynonymMap.mjs",

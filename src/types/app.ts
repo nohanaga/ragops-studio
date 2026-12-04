@@ -29,6 +29,7 @@ export type CenterTab =
   | 'eval-dataset-generator'
   | 'index-visualizer'
   | 'knowledge-graph-playground'
+  | 'knowledge-graph-builder'
   | 'ontology-editor'
 
 export type ResultView = {

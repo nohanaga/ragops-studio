@@ -69,6 +69,7 @@ export type RestResult =
       /** Client-generated request id sent as `x-ms-client-request-id`. */
       clientRequestId?: string;
       url: string;
+      retryAfterMs?: number;
       error: {
         message: string;
         response?: JsonValue;
@@ -1668,6 +1669,7 @@ export async function createOrUpdateKnowledgeSource(input: {
   knowledgeSourceName: string;
   body: JsonValue;
   language?: Language;
+  createOnly?: boolean;
 }): Promise<RestResult> {
   const lang = getLang(input.language);
   const endpoint = normalizeEndpoint(input.profile.endpoint);
@@ -1677,12 +1679,17 @@ export async function createOrUpdateKnowledgeSource(input: {
 
   let requestId = uuidv4();
   const apiVersion = resolveSearchApiVersion(input.profile.apiVersion, '2025-11-01-preview');
-  const url = `${endpoint}/knowledgesources/${encodeURIComponent(ksName)}?api-version=${encodeURIComponent(apiVersion)}`;
+  const route = input.createOnly ? `knowledgesources('${encodeURIComponent(ksName)}')` : `knowledgesources/${encodeURIComponent(ksName)}`;
+  if (input.createOnly && (input.profile.apiVersion !== '2026-11-01-preview' || !/^[a-z0-9-]+$/.test(ksName))) {
+    throw new Error('Graph build requires a valid knowledge source name and API version 2026-11-01-preview.');
+  }
+  const url = `${endpoint}/${route}?api-version=${encodeURIComponent(apiVersion)}`;
 
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'x-ms-client-request-id': requestId,
     ...makeAuthHeaders(input.profile, lang),
+    ...(input.createOnly ? { 'If-None-Match': '*', Prefer: 'return=representation' } : {}),
   };
 
   let res: Response;
@@ -1691,6 +1698,7 @@ export async function createOrUpdateKnowledgeSource(input: {
       method: 'PUT',
       headers,
       body: JSON.stringify(input.body),
+      ...(input.createOnly ? { signal: AbortSignal.timeout(45_000) } : {}),
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -1728,6 +1736,47 @@ export async function createOrUpdateKnowledgeSource(input: {
     response: parsed.json ?? null,
     responseText: parsed.text,
   };
+}
+
+export async function getGraphBuildStatus(input: {
+  profile: ConnectionProfile;
+  knowledgeSourceName?: string;
+  language?: Language;
+  signal?: AbortSignal;
+}): Promise<RestResult> {
+  if (input.profile.apiVersion !== '2026-11-01-preview') {
+    throw new Error('Graph build requires API version 2026-11-01-preview.');
+  }
+  if (input.knowledgeSourceName !== undefined && !/^[a-z0-9-]+$/.test(input.knowledgeSourceName)) {
+    throw new Error('Graph build requires a valid knowledge source name.');
+  }
+  const lang = getLang(input.language);
+  const endpoint = normalizeEndpoint(input.profile.endpoint);
+  const route = input.knowledgeSourceName
+    ? `/knowledgesources('${encodeURIComponent(input.knowledgeSourceName)}')/status`
+    : '/servicestats';
+  const url = `${endpoint}${route}?api-version=${input.profile.apiVersion}`;
+  let requestId = uuidv4();
+  const headers = { 'x-ms-client-request-id': requestId, ...makeAuthHeaders(input.profile, lang) };
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, signal: input.signal });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, status: 0, url, requestId, error: { message: makeNetworkErrorMessage(lang, message) } };
+  }
+  requestId = getServiceRequestId(res) ?? requestId;
+  const parsed = await readJsonOrText(res);
+  if (!res.ok) {
+    const retryAfter = res.headers.get('retry-after');
+    const delay = retryAfter && (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now());
+    return {
+      ok: false, status: res.status, url, requestId,
+      retryAfterMs: typeof delay === 'number' && Number.isFinite(delay) ? Math.max(0, delay) : undefined,
+      error: { message: extractErrorMessage(res.status, parsed) },
+    };
+  }
+  return { ok: true, status: res.status, url, requestId, response: parsed.json ?? null };
 }
 
 export async function deleteKnowledgeSource(input: {

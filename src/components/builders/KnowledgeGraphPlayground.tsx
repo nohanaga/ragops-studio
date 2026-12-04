@@ -26,6 +26,9 @@ import { TopicHierarchyView } from '../viewers/TopicHierarchyView'
 import { JsonViewer } from '../viewers/JsonViewer'
 import { serializeODataFilter, type ODataFilterExpr } from '../../lib/odataFilter'
 import { InfoTooltip } from '../InfoTooltip'
+import { buildEndpoint, graphBuildRecords, graphDefinitionId } from '../../lib/graphBuild'
+import type { GraphBuildResult } from '../../lib/graphBuildModel'
+import { buildCopy } from '../../lib/graphBuildTranslations'
 
 const GQL_GUIDE_OPEN_STORAGE_KEY = 'ragops.knowledgeGraphPlayground.guideOpen'
 
@@ -76,7 +79,7 @@ function GraphSelectionDetails({ record, definition, language, theme }: {
   </section>
 }
 
-export function KnowledgeGraphPlayground({ active = true, profile, language, theme, ontologyJson, onOntologyChange, onOpenOntology }: {
+export function KnowledgeGraphPlayground({ active = true, profile, language, theme, ontologyJson, onOntologyChange, onOpenOntology, onOpenBuilder, buildFocus, onBuildFocusHandled }: {
   active?: boolean
   profile: ConnectionProfile | null
   language: Language
@@ -84,10 +87,14 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
   ontologyJson: string
   onOntologyChange: (value: string) => void
   onOpenOntology: () => void
+  onOpenBuilder?: () => void
+  buildFocus?: GraphBuildResult
+  onBuildFocusHandled?: () => void
 }) {
   const t = (key: keyof typeof translations.ja) => translations[language][key]
   const [indexes, setIndexes] = useState<GraphIndexResource[]>([])
   const [sources, setSources] = useState<JsonObject[]>([])
+  const [unlinkedTopics, setUnlinkedTopics] = useState<string[]>([])
   const [indexName, setIndexName] = useState('')
   const [loadedIndexName, setLoadedIndexName] = useState('')
   const [sourceName, setSourceName] = useState('')
@@ -138,17 +145,22 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
   const loadResourcesOnOpen = useEffectEvent(() => {
     if (!controllerRef.current && !resourcesRequestedOnOpen.current) void loadResources()
   })
+  const openBuiltGraph = useEffectEvent((focus: GraphBuildResult) => {
+    if (controllerRef.current) return
+    onBuildFocusHandled?.()
+    if (profile && focus.endpoint === buildEndpoint(profile)) void loadResources(focus)
+  })
   useEffect(() => () => controllerRef.current?.abort(), [])
   useEffect(() => {
     if (!canAutoLoad) {
       resourcesRequestedOnOpen.current = false
       return
     }
-    if (busy || resourcesRequestedOnOpen.current) return
+    if (busy || buildFocus || resourcesRequestedOnOpen.current) return
     // Wait for the tab to commit before starting the request (including Strict Mode's effect replay).
     const timer = window.setTimeout(() => loadResourcesOnOpen(), 0)
     return () => window.clearTimeout(timer)
-  }, [canAutoLoad, busy])
+  }, [canAutoLoad, busy, buildFocus])
   useEffect(() => {
     const panel = visualizationPanelRef.current
     if (!panel) return
@@ -174,6 +186,11 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
     } catch { return EMPTY_GQL_VOCABULARY }
   }, [definition, baseline, loadedIndexName])
   const dirty = draft !== JSON.stringify(baseline, null, 2)
+  useEffect(() => {
+    if (!active || !buildFocus || busy || dirty) return
+    const timer = window.setTimeout(() => openBuiltGraph(buildFocus), 0)
+    return () => window.clearTimeout(timer)
+  }, [active, buildFocus, busy, dirty])
   const owner = getManagedGraphOwner(sources, loadedIndexName)
   const documentReview = pending?.kind === 'documents' ? pending.body : null
   const documentReviewRows = useMemo(() => {
@@ -259,7 +276,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
       }
     }
   }
-  async function loadResources() {
+  async function loadResources(focus?: GraphBuildResult) {
     await run(async (connection, signal) => {
       resourcesRequestedOnOpen.current = true
       const [indexResult, sourceResult] = await Promise.all([
@@ -268,9 +285,40 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
       ])
       signal.throwIfAborted()
       const sourceItems = responseDocuments(unwrap(sourceResult))
-      const resources = classifyGraphIndexes(responseDocuments(unwrap(indexResult)), sourceItems)
+      const definitions = responseDocuments(unwrap(indexResult))
+      const resources = classifyGraphIndexes(definitions, sourceItems)
+      const verified: string[] = []
+      try {
+        const claimed = await graphBuildRecords.topics(buildEndpoint(connection))
+        for (const record of claimed) {
+          const item = resources.find((index) => index.name === record.indexName && index.kind === 'unclassified')
+          if (!item || !record.definitionId || getManagedGraphOwner(sourceItems, item.name)) continue
+          const definition = item.definition['@odata.etag'] ? item.definition : requireObject(unwrap(await getIndexDefinition({
+            profile: connection, apiVersion: connection.apiVersion, indexName: item.name, language, signal,
+          })), 'Graph index')
+          if (await graphDefinitionId(definition, true) !== record.definitionId) continue
+          item.kind = 'topic'
+          verified.push(item.name)
+        }
+      } catch {
+        signal.throwIfAborted()
+        setNotice({ error: true, text: buildCopy[language].localHistoryUnavailable })
+      }
+      signal.throwIfAborted()
       setIndexes(resources)
       setSources(sourceItems)
+      setUnlinkedTopics(verified)
+      if (focus) {
+        const resource = resources.find((index) => index.name === focus.indexName && index.kind === focus.kind)
+        if (!resource) throw new Error(buildCopy[language].buildNotFound)
+        const graphFilter = focus.graphName ? (() => {
+          const field = graphMappings(resource.definition).graphNameField
+          if (typeof field !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field)) throw new Error(buildCopy[language].buildNotFound)
+          return serializeODataFilter({ kind: 'compare', op: 'eq', left: { kind: 'path', value: field }, right: { kind: 'stringLiteral', value: focus.graphName } })
+        })() : ''
+        await readGraph(connection, signal, focus.indexName, sourceItems, graphFilter, focus)
+        return
+      }
       if (!indexes.length && !indexName && !resources.some((index) => index.kind === kind)) {
         const available = resources[0]?.kind
         if (available) setKind(available)
@@ -278,42 +326,53 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
     })
   }
   async function loadGraph(targetIndexName = indexName) {
-    await run(async (connection, signal) => {
-      if (dirty) throw new Error(t('kgDiscardFirst'))
-      if (!targetIndexName) throw new Error(t('kgSelectIndex'))
-      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error(t('kgLimitError'))
+    await run((connection, signal) => readGraph(connection, signal, targetIndexName, sources, filter))
+  }
+  async function readGraph(connection: ConnectionProfile, signal: AbortSignal, targetIndexName: string, relatedSources: JsonObject[], graphFilter: string, focus?: GraphBuildResult) {
+    if (dirty) throw new Error(t('kgDiscardFirst'))
+    if (!targetIndexName) throw new Error(t('kgSelectIndex'))
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error(t('kgLimitError'))
+    if (!focus) setIndexName(targetIndexName)
+    const index = unwrap(await getIndexDefinition({ profile: connection, apiVersion: connection.apiVersion, indexName: targetIndexName, language, signal }))
+    signal.throwIfAborted()
+    if (focus?.definitionId && await graphDefinitionId(requireObject(index, 'Graph index'), true) !== focus.definitionId) {
+      throw new Error(buildCopy[language].buildNotFound)
+    }
+    const documents = responseDocuments(unwrap(await searchDocuments({
+      profile: connection, apiVersion: connection.apiVersion, indexName: targetIndexName, language, signal,
+      body: { search: '*', top: limit, ...(graphFilter.trim() ? { filter: graphFilter } : {}) },
+    })))
+    const graph = buildKnowledgeGraph(index, documents)
+    signal.throwIfAborted()
+    setDefinition(index)
+    setLoadedIndexName(targetIndexName)
+    if (focus) {
       setIndexName(targetIndexName)
-      const index = unwrap(await getIndexDefinition({ profile: connection, apiVersion: connection.apiVersion, indexName: targetIndexName, language }))
-      signal.throwIfAborted()
-      const documents = responseDocuments(unwrap(await searchDocuments({
-        profile: connection, apiVersion: connection.apiVersion, indexName: targetIndexName, language, signal,
-        body: { search: '*', top: limit, ...(filter.trim() ? { filter } : {}) },
-      })))
-      const graph = buildKnowledgeGraph(index, documents)
-      signal.throwIfAborted()
-      setDefinition(index)
-      setLoadedIndexName(targetIndexName)
-      if (targetIndexName !== loadedIndexName) {
-        const relatedSource = sources.find((item) => graphSourceIndex(item) === targetIndexName)
-        setSourceName(typeof relatedSource?.name === 'string' ? relatedSource.name : '')
-        setSource(null)
-      }
-      setBaseline(documents)
-      setDraft(JSON.stringify(documents, null, 2))
-      setSelectedId(null)
-      setPending(null)
-      setResult(null)
-      setResultEvidence([])
-      setEvidenceWarning(null)
-      setQueryError(null)
-      try {
-        const starter = buildGraphStarterQuery(graph)
-        setQuery((current) => current.automatic || !current.text.trim() ? { text: starter, automatic: true } : current)
-      } catch (e) {
-        setQuery((current) => current.automatic ? { text: '', automatic: true } : current)
-        setQueryError({ message: e instanceof Error ? e.message : String(e) })
-      }
-    })
+      setKind(focus.kind)
+      setFilter(graphFilter)
+      setView(focus.kind === 'topic' ? 'wheel' : 'graph')
+      if (focus.kind === 'topic') setTopicViewOpenedFor(targetIndexName)
+    }
+    if (focus || targetIndexName !== loadedIndexName) {
+      const relatedSource = relatedSources.find((item) => graphSourceIndex(item) === targetIndexName && (!focus?.sourceName || focus.sourceName === item.name))
+      setSourceName(typeof relatedSource?.name === 'string' ? relatedSource.name : '')
+      setSource(null)
+    }
+    setBaseline(documents)
+    setDraft(JSON.stringify(documents, null, 2))
+    setSelectedId(null)
+    setPending(null)
+    setResult(null)
+    setResultEvidence([])
+    setEvidenceWarning(null)
+    setQueryError(null)
+    try {
+      const starter = buildGraphStarterQuery(graph)
+      setQuery((current) => focus || current.automatic || !current.text.trim() ? { text: starter, automatic: true } : current)
+    } catch (e) {
+      setQuery((current) => focus || current.automatic ? { text: '', automatic: true } : current)
+      setQueryError({ message: e instanceof Error ? e.message : String(e) })
+    }
   }
   async function runQuery(override?: { text: string; provenance: GraphProvenanceKind }) {
     setQueryError(null)
@@ -489,6 +548,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
         </div>
         <div className="actions">
         <span className="kgBadge">2026-11-01-preview</span>
+        {onOpenBuilder && <button type="button" className="btn btn--secondary" onClick={onOpenBuilder}><i className="bi bi-hammer icon--mr6" aria-hidden="true" />{t('kgOpenBuilder')}</button>}
         <button className="btn btn--secondary" onClick={onOpenOntology}><i className="bi bi-bezier2 icon--mr6" />{t('ontologyEditor')}</button>
         {busy && <button className="btn btn--secondary" onClick={() => {
           controllerRef.current?.abort(); setBusy(false); setNotice({ error: true, text: t('kgCanceled') })
@@ -496,6 +556,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
         </div>
       </header>
       {notice && !documentReview && <div className={`notice notice--${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</div>}
+      {buildFocus && dirty && <div className="notice notice--warning" role="status">{t('kgDiscardFirst')}</div>}
       <section className="section kgPanel">
         <div className="kgPanel__header"><h3 className="section__title"><i className="bi bi-sliders icon--mr6" />{t('kgResourceSettings')}</h3>
           <a className="kgDocsLink" href="https://learn.microsoft.com/azure/search/knowledge-graph-features-overview" target="_blank" rel="noreferrer"><i className="bi bi-box-arrow-up-right" /> {t('kgDocs')}</a>
@@ -611,7 +672,9 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
           <div className="kgCanvasHint"><i className="bi bi-info-circle" /><span>{loadedKind === 'topic' ? t('kgTopicHint') : t('kgPartial')}</span></div>
           </div>
           {topicViewMounted && topicDefinition && <div id={`${inspectorId}-view-panel-topic`} role="tabpanel" aria-labelledby={`${inspectorId}-view-${activeView}`} hidden={activeView === 'graph'}>
+            {unlinkedTopics.includes(loadedIndexName) && <p className="field__hint">{buildCopy[language].unlinkedChunks}</p>}
             <TopicHierarchyView key={loadedIndexName} profile={profile} indexName={loadedIndexName} definition={topicDefinition} language={language} theme={theme}
+              allowChunkOverlay={!unlinkedTopics.includes(loadedIndexName)}
               view={activeView === 'tree' ? 'tree' : 'wheel'} />
           </div>}
           {loadedKind === 'topic' && <section className="kgAdvanced kgTopics">

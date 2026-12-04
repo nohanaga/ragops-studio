@@ -288,6 +288,28 @@ RAGOps Studio を離れることなく、Azure AI Search の Custom Skill をブ
 - **グラフ文書の編集**: フォームや JSON で修正・プレビューし、差分確認後に管理対象外のインデックスへ保存
 - **オントロジー編集**: JSON-LD の型と関係を編集し、既存の Blob ソースに適用（再処理キャッシュが必要）
 
+#### Knowledge Graph Builder
+
+ツールメニューの **Builders → Knowledge Graph Builder**、または Playground の **「グラフを構築」**から開きます。既存の Playground とは別タブで、入力・計画の承認・構築・検証を行います。完了後は **「Playground で開く」**で構築したグラフへ移動します。トピックを検索設定に自動で接続することはありません。
+
+- **エンティティグラフ**: 既存の Blob コンテナーとインライン JSON-LD を使用します。Azure CLI にサインインし、対象のストレージ設定を読み取れることが必要です。Foundry IQ が新規ナレッジソースの同期と抽出を行います。[Azure 側の前提条件](https://learn.microsoft.com/azure/search/agentic-knowledge-source-how-to-entity-graph#prerequisites)
+- **トピックグラフ**: Windows x64 で、埋め込み済みの検証用インデックスと公式 Topic Graph ランタイムを使用します。固定コミットの [Foundry IQ Skills](https://github.com/microsoft/azure-skills/archive/7847020998043c6231929b364c35393b7cdab270.zip) を展開し、Python 3.12〜3.14 で `bootstrap.py setup topicgraph` を明示的に実行します。その後、[公式 CLI の `download-native` 手順](https://github.com/microsoft/azure-skills/blob/7847020998043c6231929b364c35393b7cdab270/.github/plugins/foundry-iq-skills/skills/foundry-iq/workflows/graph/topic-graph-build/references/native-runtime.md)でネイティブ実行ファイルを確認・取得します。アプリからの自動インストールは行いません。
+
+**有効化の方法**: `npm run dev` の代わりに **`npm run dev:graph`** で開発サーバーを起動します。構築はループバック接続で、Microsoft Entra ID の Search 接続（`2026-11-01-preview`）でのみ動作します。既存のグラフの閲覧は、通常の `npm run dev` でも行えます。
+
+**トピックグラフの準備（初回のみ）**: リポジトリ直下に `.env.graph.local` を作成します（`*.local` は Git の管理対象外です）。
+
+```dotenv
+FOUNDRY_IQ_PLUGIN_ROOT=D:\tools\foundry-iq-skills
+FOUNDRY_IQ_PYTHON=C:\Python312\python.exe
+```
+
+`FOUNDRY_IQ_PLUGIN_ROOT` は、`graph` フォルダーを含む、展開した `foundry-iq-skills` フォルダーです。`FOUNDRY_IQ_PYTHON` は、`bootstrap.py setup topicgraph` で使った Python 実行ファイルの絶対パスです。不足があると、Builder が手順を画面に表示します。
+
+**モデルの指定**: チャットと埋め込みのモデルは、**LLM モデル設定**のプロファイル（Azure OpenAI のみ）から選択します。使うのは各プロファイルのエンドポイントとデプロイ名だけで、キーやトークンは使いません。プロファイルにはモデル名が保存されないため、デプロイ名がモデル名と同じ場合だけ自動で入力されます。異なる場合は入力してください。
+
+**トピックグラフの入力フォーム**: 入力は「入力インデックス（インデックス、キー、本文、ベクトル、出典の各フィールドと、ソースのベクトルを作成した埋め込みモデル。インデックスのベクトライザーに定義があれば自動で入力されます）」「作成するトピックインデックス」「トピック名を付けるモデル」「Azure 上の場所」の順にまとめています。
+
 ### Eval Dataset Generator（評価データセットジェネレーター）
 - **LLM による評価データセット自動生成**: Azure AI Search インデックス内の実ドキュメントから、Search Parameter AutoTuning 互換の JSONL 評価データセットを自動生成
 - **2つの生成モード**:

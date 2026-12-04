@@ -29,6 +29,7 @@ export type AppHeaderProps = {
   onOpenIndexingPipelineBuilder: () => void
   onOpenKnowledgeBaseBuilder: () => void
   onOpenKnowledgeSourceBuilder: () => void
+  onOpenKnowledgeGraphBuilder: () => void
   onOpenSynonymMapBuilder: () => void
   onOpenSkillPipelineBuilder: () => void
   onOpenSkillEditor: () => void
@@ -58,6 +59,7 @@ export function AppHeader({
   onOpenIndexingPipelineBuilder,
   onOpenKnowledgeBaseBuilder,
   onOpenKnowledgeSourceBuilder,
+  onOpenKnowledgeGraphBuilder,
   onOpenSynonymMapBuilder,
   onOpenSkillPipelineBuilder,
   onOpenSkillEditor,
@@ -143,6 +145,9 @@ export function AppHeader({
             </button>
             <button type="button" className="dropdown-item" onClick={onOpenKnowledgeSourceBuilder}>
               📚 Knowledge Source Builder
+            </button>
+            <button type="button" className="dropdown-item" onClick={onOpenKnowledgeGraphBuilder}>
+              <i className="bi bi-hammer" aria-hidden="true" /> {t('knowledgeGraphBuilder')}
             </button>
             <button type="button" className="dropdown-item" onClick={onOpenSynonymMapBuilder}>
               📖 Synonym Map Builder

@@ -51,6 +51,7 @@ export function normalizeCenterTab(raw: unknown, ids: string[]): CenterTab {
     value === 'eval-dataset-generator' ||
     value === 'index-visualizer' ||
     value === 'knowledge-graph-playground' ||
+    value === 'knowledge-graph-builder' ||
     value === 'ontology-editor'
   ) {
     return value

@@ -39,8 +39,10 @@ const SearchParameterAutoTuning = lazy(() => import('./builders/SearchParameterA
 const SearchPipelineVisualizer = lazy(() => import('./viewers/SearchPipelineVisualizer').then(m => ({ default: m.SearchPipelineVisualizer })))
 const IndexVisualizer = lazy(() => import('./viewers/IndexVisualizer').then(m => ({ default: m.IndexVisualizer })))
 const KnowledgeGraphPlayground = lazy(() => import('./builders/KnowledgeGraphPlayground').then(m => ({ default: m.KnowledgeGraphPlayground })))
+const KnowledgeGraphBuilder = lazy(() => import('./builders/KnowledgeGraphBuilder').then(m => ({ default: m.KnowledgeGraphBuilder })))
 const OntologyEditor = lazy(() => import('./builders/OntologyEditor').then(m => ({ default: m.OntologyEditor })))
 import { EMPTY_ONTOLOGY } from '../lib/knowledgeGraph'
+import type { GraphBuildResult } from '../lib/graphBuildModel'
 import { extractQueryString, isTableComparableRunType } from '../utils'
 import { SearchComparisonTable } from './viewers/AgenticComparisonTable'
 import { QueryPerformanceTester } from './viewers/QueryPerformanceTester'
@@ -447,20 +449,14 @@ export function AppLayout(props: {
   const [knowledgeBaseFocus, setKnowledgeBaseFocus] = useState<{ name: string; nonce: number } | null>(null)
   const [knowledgeSourceFocus, setKnowledgeSourceFocus] = useState<{ name: string; nonce: number } | null>(null)
   const [isSearchTableCompareOpen, setIsSearchTableCompareOpen] = useState(false)
-  const [graphToolTabs, setGraphToolTabs] = useState<Array<'knowledge-graph-playground' | 'ontology-editor'>>(
-    () => centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor' ? [centerTab] : [],
-  )
+  type GraphToolTab = 'knowledge-graph-playground' | 'knowledge-graph-builder' | 'ontology-editor'
+  const isGraphTool = (tab: string): tab is GraphToolTab => tab === 'knowledge-graph-playground' || tab === 'knowledge-graph-builder' || tab === 'ontology-editor'
+  const [graphToolTabs, setGraphToolTabs] = useState<GraphToolTab[]>(() => isGraphTool(centerTab) ? [centerTab] : [])
   const [ontologyJson, setOntologyJson] = useState(EMPTY_ONTOLOGY)
-  const graphTabs = [...new Set([
-    ...graphToolTabs,
-    ...(centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor' ? [centerTab] : []),
-  ])]
-  function openGraphTool(tab: 'knowledge-graph-playground' | 'ontology-editor') {
-    setGraphToolTabs((tabs) => [...new Set([
-      ...tabs,
-      ...(centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor' ? [centerTab] : []),
-      tab,
-    ])])
+  const [graphBuildFocus, setGraphBuildFocus] = useState<GraphBuildResult>()
+  const graphTabs = [...new Set([...graphToolTabs, ...(isGraphTool(centerTab) ? [centerTab] : [])])]
+  function openGraphTool(tab: GraphToolTab) {
+    setGraphToolTabs((tabs) => [...new Set([...tabs, ...(isGraphTool(centerTab) ? [centerTab] : []), tab])])
     setCenterTab(tab)
   }
   const [resultCardViews, setResultCardViews] = useState<Partial<Record<ResultView['id'], 'results' | 'activity'>>>({})
@@ -552,6 +548,9 @@ export function AppLayout(props: {
       case 'openKnowledgeGraph':
         openGraphTool('knowledge-graph-playground')
         break
+      case 'openKnowledgeGraphBuilder':
+        openGraphTool('knowledge-graph-builder')
+        break
       case 'openOntologyEditor':
         openGraphTool('ontology-editor')
         break
@@ -637,6 +636,7 @@ export function AppLayout(props: {
           setCenterTab('index-visualizer')
         }}
         onOpenKnowledgeGraph={() => openGraphTool('knowledge-graph-playground')}
+        onOpenKnowledgeGraphBuilder={() => openGraphTool('knowledge-graph-builder')}
         onOpenOntologyEditor={() => openGraphTool('ontology-editor')}
         onOpenLlmSettings={() => setIsLlmSettingsOpen(true)}
         connectionProfiles={settings?.profiles ?? {}}
@@ -854,8 +854,8 @@ export function AppLayout(props: {
               <div className="tabWrapper" key={tab}>
                 <button className={'tab ' + (centerTab === tab ? 'tab--active' : '')} onClick={() => openGraphTool(tab)}>
                   <span className="tab__label">
-                    <i className={`bi ${tab === 'ontology-editor' ? 'bi-bezier2' : 'bi-diagram-3'} icon--mr6`} aria-hidden="true" />
-                    {t(tab === 'ontology-editor' ? 'ontologyEditor' : 'knowledgeGraphPlayground')}
+                    <i className={`bi ${tab === 'ontology-editor' ? 'bi-bezier2' : tab === 'knowledge-graph-builder' ? 'bi-hammer' : 'bi-diagram-3'} icon--mr6`} aria-hidden="true" />
+                    {t(tab === 'ontology-editor' ? 'ontologyEditor' : tab === 'knowledge-graph-builder' ? 'knowledgeGraphBuilder' : 'knowledgeGraphPlayground')}
                   </span>
                 </button>
                 <button className="tab__closeBtn" aria-label={t('kgCancel')} onClick={() => {
@@ -1303,6 +1303,8 @@ export function AppLayout(props: {
                   profile={activeProfile} language={language} theme={theme}
                   ontologyJson={ontologyJson} onOntologyChange={setOntologyJson}
                   onOpenOntology={() => openGraphTool('ontology-editor')}
+                  onOpenBuilder={() => openGraphTool('knowledge-graph-builder')}
+                  buildFocus={graphBuildFocus} onBuildFocusHandled={() => setGraphBuildFocus(undefined)}
                 />
               </Suspense>
             </div>
@@ -1312,6 +1314,22 @@ export function AppLayout(props: {
               <Suspense fallback={<LazyFallback />}>
                 <OntologyEditor value={ontologyJson} onChange={setOntologyJson} language={language} theme={theme}
                   onOpenPlayground={() => openGraphTool('knowledge-graph-playground')} />
+              </Suspense>
+            </div>
+          )}
+
+          {graphTabs.includes('knowledge-graph-builder') && (
+            <div className="tabPane" hidden={centerTab !== 'knowledge-graph-builder'}>
+              <Suspense fallback={<LazyFallback />}>
+                <KnowledgeGraphBuilder key={`${settings?.activeProfileId}:${activeProfile?.endpoint}:${activeProfile?.apiVersion}:${activeProfile?.authType}`}
+                  active={centerTab === 'knowledge-graph-builder'} profile={activeProfile} language={language} theme={theme}
+                  sharedLlm={props.sharedLlm} onOpenLlmSettings={() => setIsLlmSettingsOpen(true)}
+                  ontologyJson={ontologyJson} onOpenOntology={() => openGraphTool('ontology-editor')}
+                  onOpenPlayground={(result) => {
+                    if (result) setGraphBuildFocus({ ...result })
+                    openGraphTool('knowledge-graph-playground')
+                  }}
+                />
               </Suspense>
             </div>
           )}

@@ -9,11 +9,13 @@ import { paramTooltips } from '../../lib/translations'
 import { PORTAL_CARDS } from '../../app/featurePortalCards'
 import { BASIC_GUIDES } from '../../app/featurePortalGuides.basic'
 import { KnowledgeGraphPlayground } from './KnowledgeGraphPlayground'
+import { graphBuildRecords, graphDefinitionId } from '../../lib/graphBuild'
 
 vi.mock('../../lib/aiSearchRest')
 vi.mock('../viewers/KnowledgeGraphCanvas', () => ({ KnowledgeGraphCanvas: () => null }))
 vi.mock('../viewers/TopicHierarchyView', () => ({
-  TopicHierarchyView: ({ indexName, view }: { indexName: string; view: string }) => <div role="group" aria-label="Topic view stub">{indexName}:{view}</div>,
+  TopicHierarchyView: ({ indexName, view, allowChunkOverlay }: { indexName: string; view: string; allowChunkOverlay?: boolean }) =>
+    <div role="group" aria-label="Topic view stub" data-chunk-overlay={String(allowChunkOverlay)}>{indexName}:{view}</div>,
 }))
 vi.mock('./GraphJsonEditor', () => ({
   GraphJsonEditor: ({ value, onChange, readOnly }: { value: string; onChange?: (value: string) => void; readOnly?: boolean }) =>
@@ -69,6 +71,23 @@ describe('KnowledgeGraphPlayground controls', () => {
     }
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('opens a verified but unlinked build in the topic wheel without changing retrieval configuration', async () => {
+    vi.stubGlobal('crypto', { subtle: { digest: async (_algorithm: string, input: Uint8Array) => input } })
+    const index = { name: 'new-topics', '@odata.etag': 'new-generation', ...definition }
+    const built = { endpoint: profile.endpoint, kind: 'topic' as const, indexName: index.name, definitionId: await graphDefinitionId(index, true) }
+    await graphBuildRecords.saveTopic(built)
+    vi.mocked(listIndexes).mockResolvedValue(success({ value: [index] }))
+    vi.mocked(getIndexDefinition).mockResolvedValue(success(index))
+    const handled = vi.fn()
+    render(<KnowledgeGraphPlayground profile={profile} language="en" theme="dark" ontologyJson={EMPTY_ONTOLOGY}
+      onOntologyChange={vi.fn()} onOpenOntology={vi.fn()} buildFocus={built} onBuildFocusHandled={handled} />)
+    const chart = await screen.findByRole('group', { name: 'Topic view stub' })
+    expect(chart).toHaveTextContent('new-topics:wheel')
+    expect(chart).toHaveAttribute('data-chunk-overlay', 'false')
+    expect(screen.getByRole('combobox', { name: 'Graph index' })).toHaveValue('new-topics')
+    expect(handled).toHaveBeenCalledOnce()
   })
 
   it('lists resources once per active tab visit without reloading the selected graph', async () => {
