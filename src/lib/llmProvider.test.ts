@@ -369,6 +369,12 @@ describe('buildEmbeddingsRequestBody', () => {
     const body = buildEmbeddingsRequestBody(cfg({ provider: 'lmstudio', model: 'nomic-embed' }), inputs)
     expect(body.model).toBe('nomic-embed')
   })
+
+  it('sends dimensions only when a shortened vector is requested', () => {
+    expect(buildEmbeddingsRequestBody(cfg(), inputs)).not.toHaveProperty('dimensions')
+    expect(buildEmbeddingsRequestBody(cfg(), inputs, 1536).dimensions).toBe(1536)
+    expect(buildEmbeddingsRequestBody(cfg({ provider: 'openai' }), inputs, 256)).toMatchObject({ model: 'gpt-4o', dimensions: 256 })
+  })
 })
 
 // ─── guessMaxInputTokens / resolveMaxInputTokens ────────────────────────────

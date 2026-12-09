@@ -142,9 +142,15 @@ function getQuerySourceAuthorizationHeaderValue(profile: ConnectionProfile): str
   return value;
 }
 
-/** Direct-request fallbacks cannot carry the placeholder because no proxy replaces it. */
-function withoutAzureIdentityPlaceholder(value: string | null): string | null {
-  return value === AZURE_IDENTITY_PLACEHOLDER ? null : value;
+/**
+ * Whether a request whose dev-proxy attempt failed at the network level may be sent again directly to the service.
+ * Azure sign-in (the connection or the query-source authorization) works only through the dev proxy, which attaches the
+ * token: a direct request would carry no credential, or not the selected user's, so the original error is reported instead.
+ */
+function canRetryDirectly(profile: ConnectionProfile, querySourceAuthorization: string | null): boolean {
+  return isUsingDevProxy(profile)
+    && profile.authType !== 'azureIdentity'
+    && querySourceAuthorization !== AZURE_IDENTITY_PLACEHOLDER;
 }
 
 function makeAuthHeaders(
@@ -373,8 +379,7 @@ export async function searchDocuments(input: {
     'x-ms-client-request-id': clientRequestId,
     ...makeAuthHeaders(input.profile, lang, { useDevProxy: false }),
   };
-  const fallbackQsa = withoutAzureIdentityPlaceholder(qsa);
-  if (fallbackQsa) fallbackHeaders['x-ms-query-source-authorization'] = fallbackQsa;
+  if (qsa) fallbackHeaders['x-ms-query-source-authorization'] = qsa;
 
   let res: Response;
   let resultUrl = url;
@@ -390,7 +395,7 @@ export async function searchDocuments(input: {
 
     // In some debug-runner environments, `/api-proxy` is not reachable.
     // Fall back once to the direct endpoint when the proxy path fails at network level.
-    if (isUsingDevProxy(input.profile)) {
+    if (canRetryDirectly(input.profile, qsa)) {
       try {
         res = await fetch(fallbackUrl, {
           method: 'POST',
@@ -494,8 +499,7 @@ async function postIndexDocumentsOperation(input: {
     'x-ms-client-request-id': clientRequestId,
     ...makeAuthHeaders(input.profile, lang, { useDevProxy: false }),
   };
-  const fallbackQsa = withoutAzureIdentityPlaceholder(qsa);
-  if (fallbackQsa) fallbackHeaders['x-ms-query-source-authorization'] = fallbackQsa;
+  if (qsa) fallbackHeaders['x-ms-query-source-authorization'] = qsa;
 
   let res: Response;
   let resultUrl = url;
@@ -509,7 +513,7 @@ async function postIndexDocumentsOperation(input: {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
 
-    if (isUsingDevProxy(input.profile)) {
+    if (canRetryDirectly(input.profile, qsa)) {
       try {
         res = await fetch(fallbackUrl, {
           method: 'POST',

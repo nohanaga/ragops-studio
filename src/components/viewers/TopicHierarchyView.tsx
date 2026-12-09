@@ -272,7 +272,9 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
   const describe = (value: ReadFailure) => fill(t(ERROR_KEYS[value.code]), { detail: value.detail })
   const target: Selection | null = selected ?? (view === 'wheel' && focus ? { kind: 'topic', id: focus.id } : null)
   const targetTopic = hierarchy && target?.kind === 'topic' ? hierarchy.topics.get(target.id) : undefined
-  const targetChunk = target?.kind === 'chunk' ? chunkData?.assignments.get(target.id) : undefined
+  // The map draws every chunk that was read, also one that fits in no leaf topic, so a chunk needs a topic only to show it.
+  const targetChunkKey = target?.kind === 'chunk' && chunkData && (chunkData.assignments.has(target.id) || chunkData.vectors.has(target.id)) ? target.id : undefined
+  const targetChunk = targetChunkKey ? chunkData?.assignments.get(targetChunkKey) : undefined
   const targetText = target?.kind === 'chunk' ? chunkTexts.get(target.id) : undefined
   const crumbs = hierarchy && focus ? topicAncestry(hierarchy, focus.id) : []
   const chartFallback = <div className="field__hint topicWheel__chartLoading" role="status"><i className="bi bi-arrow-repeat spin icon--mr6" aria-hidden="true" />{t('kgWheelLoading')}</div>
@@ -343,7 +345,7 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
         </div>
         <aside className="topicWheel__details" aria-label={t('kgWheelDetails')}>
           <h4 className="kgInspector__caption">{t('kgWheelDetails')}</h4>
-          {!targetTopic && !targetChunk && <p className="field__hint">{t('kgWheelDetailsEmpty')}</p>}
+          {!targetTopic && !targetChunkKey && <p className="field__hint">{t('kgWheelDetailsEmpty')}</p>}
           {targetTopic && <>
             <strong className="topicWheel__detailsTitle">{topicWheelLabel(targetTopic)}</strong>
             <dl className="topicWheel__facts">
@@ -362,11 +364,11 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
               </ul>
             </>}
           </>}
-          {targetChunk && target && <>
-            <strong className="topicWheel__detailsTitle">{labels.get(target.id)}</strong>
+          {targetChunkKey && <>
+            <strong className="topicWheel__detailsTitle">{labels.get(targetChunkKey) ?? targetChunkKey}</strong>
             <dl className="topicWheel__facts">
-              <div><dt>{t('kgWheelChunkKey')}</dt><dd className="topicWheel__key">{target.id}</dd></div>
-              <div><dt>{t('kgWheelAssignedTopic')}</dt><dd>{describeTopicPath(hierarchy, targetChunk.leafId)}</dd></div>
+              <div><dt>{t('kgWheelChunkKey')}</dt><dd className="topicWheel__key">{targetChunkKey}</dd></div>
+              <div><dt>{t('kgWheelAssignedTopic')}</dt><dd>{targetChunk ? describeTopicPath(hierarchy, targetChunk.leafId) : t('kgWheelUnassignedTopic')}</dd></div>
             </dl>
             <span className="field__label">{t('kgWheelChunkText')}{chunkData?.textField && <> <code>{chunkData.textField}</code></>}</span>
             {!chunkData?.textField

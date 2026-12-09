@@ -31,6 +31,10 @@ vi.mock('./TopicEChart', () => {
   }
   return { default: TopicEChartStub }
 })
+vi.mock('./TopicMapView', () => ({
+  // Stands for the map: a click on one of its dots reports the chunk key. The real one is tested in TopicMapView.test.tsx.
+  TopicMapView: (props: { onSelectChunk: (key: string) => void }) => <button type="button" onClick={() => props.onSelectChunk('orphan')}>Select a chunk of the map</button>,
+}))
 vi.mock('../../lib/topicGraphReader', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/topicGraphReader')>(),
   loadChunkText: vi.fn(),
@@ -202,10 +206,26 @@ describe('TopicHierarchyView', () => {
       expect(loadWheelChunks).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByRole('button', { name: 'Load chunks' }))
-      expect(await screen.findByRole('button', { name: 'One document' })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Select a chunk of the map' })).toBeInTheDocument()
       expect(loadWheelChunks).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('button', { name: 'Hide chunks' })).not.toBeInTheDocument()
       expect(screen.queryByRole('img', { name: 'Topic chart' })).not.toBeInTheDocument()
+    })
+
+    it('shows the details of a chunk that fits in no topic, because the map draws every chunk it read', async () => {
+      vi.mocked(loadChunkText).mockResolvedValue('body of the orphan')
+      vi.mocked(loadWheelChunks).mockResolvedValue(chunksResult({ vectors: new Map([['doc-a', [1, 0]], ['orphan', [0, 1]]]) }))
+      render(view('map'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Load chunks' }))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Select a chunk of the map' }))
+
+      const details = screen.getByRole('complementary', { name: 'Selection details' })
+      // The key is both the title (a chunk without a label) and the chunk key.
+      expect(within(details).getAllByText('orphan')).toHaveLength(2)
+      expect(within(details).getByText('Not assigned to any leaf topic')).toBeInTheDocument()
+      expect(await within(details).findByText('body of the orphan')).toBeInTheDocument()
+      expect(loadChunkText).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'orphan')
     })
   })
 

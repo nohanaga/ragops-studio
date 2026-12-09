@@ -270,12 +270,15 @@ export function buildChatRequestBody(
 export function buildEmbeddingsRequestBody(
   config: LlmProviderConfig,
   inputs: string[],
+  dimensions?: number,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { input: inputs }
 
   if (config.provider !== 'azure-openai') {
     body.model = config.model
   }
+  // Only the text-embedding-3 family accepts it, so it is sent only when the caller asks for a shortened vector.
+  if (dimensions !== undefined) body.dimensions = dimensions
 
   return body
 }
@@ -501,6 +504,8 @@ export interface CallLlmEmbeddingsParams {
   config: LlmProviderConfig
   inputs: string[]
   signal?: AbortSignal
+  /** Output dimensions for a model that can shorten its vectors (the text-embedding-3 family). Omitted: the model default. */
+  dimensions?: number
 }
 
 interface EmbeddingsResponse {
@@ -514,7 +519,7 @@ const EMBED_BATCH_SIZE = 16
  * Returns vectors in the same order as `inputs`.
  */
 export async function callLlmEmbeddings(params: CallLlmEmbeddingsParams): Promise<number[][]> {
-  const { config, inputs, signal } = params
+  const { config, inputs, signal, dimensions } = params
 
   if (!config.endpoint.trim()) throw new Error('Embedding endpoint is required')
   if (!config.model.trim()) throw new Error('Embedding model/deployment is required')
@@ -530,7 +535,7 @@ export async function callLlmEmbeddings(params: CallLlmEmbeddingsParams): Promis
   for (let start = 0; start < inputs.length; start += EMBED_BATCH_SIZE) {
     if (signal?.aborted) throw new Error('aborted')
     const batch = inputs.slice(start, start + EMBED_BATCH_SIZE)
-    const body = buildEmbeddingsRequestBody(config, batch)
+    const body = buildEmbeddingsRequestBody(config, batch, dimensions)
     // Resolved for every batch: an Azure sign-in token can expire during a long job, and the cache renews it near expiry.
     const authHeaders = buildProviderAuthHeaders(await resolveLlmAuth(config.auth, signal), config.provider)
 

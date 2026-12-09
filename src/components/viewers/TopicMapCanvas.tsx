@@ -67,6 +67,8 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
   const labelBoxesRef = useRef<LabelBox[]>([])
   // What a reset fits: the result of the question (`fitKeys`) after an automatic zoom, every dot after a double-click.
   const fitScopeRef = useRef<'result' | 'all'>('result')
+  // Zooming in stops at MAX_ZOOM times the scale that fits the view.
+  const fitScaleRef = useRef(1)
   const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const latest = useRef({ dots, islands, question, links, marks, fitKeys, selectedKey, colors })
   const [hover, setHover] = useState<Hover | null>(null)
@@ -82,6 +84,7 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
       const points = (wanted.size > 0 ? current.dots.filter((dot) => wanted.has(dot.key)) : current.dots).map((dot) => [dot.x, dot.y] as const)
       if (current.question) points.push([current.question.x, current.question.y])
       viewRef.current = fitView(points, width, height)
+      fitScaleRef.current = viewRef.current.scale
     }
     const view = viewRef.current
     const sx = (x: number) => x * view.scale + view.tx
@@ -199,7 +202,8 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
       context.fillStyle = current.colors.panel
       context.globalAlpha = 0.92
       context.beginPath()
-      context.roundRect(box.left, box.top, box.width, box.height, 6)
+      if (typeof context.roundRect === 'function') context.roundRect(box.left, box.top, box.width, box.height, 6)
+      else context.rect(box.left, box.top, box.width, box.height)
       context.fill()
       context.globalAlpha = 1
       context.strokeStyle = current.colors.border
@@ -271,7 +275,7 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
       const bounds = canvas.getBoundingClientRect()
       const px = event.clientX - bounds.left
       const py = event.clientY - bounds.top
-      const scale = Math.min(Math.max(view.scale * Math.exp(-event.deltaY * 0.0015), 1e-6), view.scale * MAX_ZOOM)
+      const scale = Math.min(view.scale * Math.exp(-event.deltaY * 0.0015), fitScaleRef.current * MAX_ZOOM)
       const factor = scale / view.scale
       viewRef.current = { scale, tx: px - (px - view.tx) * factor, ty: py - (py - view.ty) * factor }
       draw()
@@ -340,6 +344,7 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
     <canvas ref={canvasRef} className="topicMap__canvas" role="img" aria-label={ariaLabel}
       onPointerDown={(event) => { dragRef.current = { x: event.clientX, y: event.clientY, moved: false }; event.currentTarget.setPointerCapture?.(event.pointerId) }}
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => setHover(null)}
+      onPointerCancel={() => { dragRef.current = null }}
       onDoubleClick={() => { fitScopeRef.current = 'all'; viewRef.current = null; draw() }} />
     {hover && <div className="topicMap__tip" style={{ left: hover.left + 14, top: hover.top + 14 }}>{hover.text}</div>}
   </div>

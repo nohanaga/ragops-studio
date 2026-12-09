@@ -133,9 +133,13 @@ export function TopicMapView({ profile, language, theme, hierarchy, chunks, labe
     controllerRef.current = controller
     setState({ status: 'running' })
     try {
-      const [vector] = await callLlmEmbeddings({ config, inputs: [text], signal: controller.signal })
-      if (!vector?.length) throw new Error(t('kgMapErrorEmptyEmbedding'))
       const expected = chunks.vectors.values().next().value?.length ?? 0
+      const embed = (dimensions?: number) => callLlmEmbeddings({ config, inputs: [text], signal: controller.signal, dimensions })
+      let [vector] = await embed()
+      // The index may hold shortened vectors (a text-embedding-3 model asked for fewer `dimensions`), so a longer answer
+      // is requested again at the length of the index vectors. Models that cannot shorten their vectors are not asked to.
+      if (vector && expected > 0 && vector.length > expected) [vector] = await embed(expected)
+      if (!vector?.length) throw new Error(t('kgMapErrorEmptyEmbedding'))
       if (vector.length !== expected) {
         setState({ status: 'error', message: fill(t('kgMapErrorDimension'), { actual: vector.length, expected }) })
         return

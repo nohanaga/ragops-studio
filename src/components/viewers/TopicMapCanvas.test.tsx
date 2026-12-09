@@ -110,6 +110,26 @@ describe('TopicMapCanvas', () => {
     expect(onSelectChunk).toHaveBeenLastCalledWith('c')
   })
 
+  it('zooms around the pointer and stops zooming in at a fixed multiple of the fitted view', () => {
+    const onSelectChunk = vi.fn()
+    const { container } = render(canvas({ onSelectChunk }))
+    const target = container.querySelector('canvas')!
+
+    // Far more than enough wheel movement to reach the limit; the dot under the pointer (a, at x = 36) stays where it is.
+    for (let step = 0; step < 5; step += 1) fireEvent.wheel(target, { clientX: 36, clientY: 200, deltaY: -3000 })
+    const click = (x: number) => {
+      fireEvent.pointerDown(target, { clientX: x, clientY: 200, pointerId: 1 })
+      fireEvent.pointerUp(target, { clientX: x, clientY: 200, pointerId: 1 })
+    }
+    click(36)
+    expect(onSelectChunk).toHaveBeenLastCalledWith('a')
+
+    // The fitted view puts b 728 px from a, and the limit is 80 times that.
+    onSelectChunk.mockClear()
+    click(36 + 728 * 80)
+    expect(onSelectChunk).toHaveBeenCalledWith('b')
+  })
+
   it('shows the tip of the chunk under the pointer', () => {
     const { container, getByText } = render(canvas())
 

@@ -363,6 +363,57 @@ describe('lib/aiSearchRest', () => {
     })
   })
 
+  it('does not send a request without credentials directly to the service when the dev proxy cannot be reached', async () => {
+    const direct: string[] = []
+    const profiles = [
+      { authType: 'azureIdentity' as const },
+      { authType: 'apiKey' as const, apiKey: 'key', querySourceAuthorizationMode: 'azureIdentity' as const, useQuerySourceAuthorization: true },
+    ]
+    server.use(
+      http.post('/api-proxy/indexes/myindex/docs/search', () => HttpResponse.error()),
+      http.post('/api-proxy/indexes/myindex/docs/autocomplete', () => HttpResponse.error()),
+      http.post('https://example.search.windows.net/indexes/myindex/docs/:operation', ({ request }) => {
+        direct.push(request.url)
+        return HttpResponse.json({ value: [] })
+      }),
+    )
+
+    for (const credentials of profiles) {
+      const profile = { endpoint: 'https://example.search.windows.net', apiVersion: '2025-09-01', ...credentials }
+      const input = { profile, indexName: 'myindex', apiVersion: '2025-09-01' as const, body: { search: 'hi' }, language: 'en' as const }
+      const search = await searchDocuments(input)
+      const autocomplete = await autocompleteDocuments(input)
+
+      for (const result of [search, autocomplete]) {
+        expect(result.ok).toBe(false)
+        if (result.ok) continue
+        expect(result.status).toBe(0)
+        // The original proxy failure is reported, not the outcome of a second request.
+        expect(result.url).toContain('/api-proxy/indexes/myindex/docs/')
+      }
+    }
+    expect(direct).toEqual([])
+  })
+
+  it('still retries directly with the API key when the dev proxy cannot be reached', async () => {
+    const observed: Array<string | null> = []
+    server.use(
+      http.post('/api-proxy/indexes/myindex/docs/search', () => HttpResponse.error()),
+      http.post('https://example.search.windows.net/indexes/myindex/docs/search', ({ request }) => {
+        observed.push(request.headers.get('api-key'))
+        return HttpResponse.json({ value: [] })
+      }),
+    )
+
+    const result = await searchDocuments({
+      profile: { endpoint: 'https://example.search.windows.net', apiVersion: '2025-09-01', authType: 'apiKey', apiKey: 'key' },
+      indexName: 'myindex', apiVersion: '2025-09-01', body: { search: 'hi' }, language: 'en',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(observed).toEqual(['key'])
+  })
+
   it('rejects Azure sign-in for endpoints the dev proxy cannot reach', async () => {
     await expect(searchDocuments({
       profile: {

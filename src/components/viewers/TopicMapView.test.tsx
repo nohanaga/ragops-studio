@@ -137,6 +137,34 @@ describe('TopicMapView', () => {
     expect(within(topics).getAllByRole('row')[1]).toHaveTextContent('1: Temples0.9000')
   })
 
+  it('asks the model for the length of the index vectors when the index holds shortened vectors', async () => {
+    // The model answers with 4 dimensions by default, but the chunk vectors have 3.
+    vi.mocked(callLlmEmbeddings).mockResolvedValueOnce([[1, 0.05, 0, 0.3]]).mockResolvedValueOnce([[1, 0.05, 0]])
+    vi.mocked(findNearestTopics).mockResolvedValue([])
+    vi.mocked(searchChunksWithTopicGraph).mockResolvedValue([])
+    render(view())
+    fireEvent.click(await screen.findByRole('button', { name: 'Question' }))
+
+    fireEvent.change(screen.getByLabelText(/^Question/), { target: { value: 'q' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find the question on the map' }))
+
+    await screen.findByText('Nearest on the vectors (cosine similarity computed here over the loaded chunks)')
+    expect(vi.mocked(callLlmEmbeddings).mock.calls.map(([call]) => call.dimensions)).toEqual([undefined, 3])
+    expect(searchChunksWithTopicGraph).toHaveBeenCalledWith(expect.anything(), chunks.binding, [1, 0.05, 0], expect.anything())
+  })
+
+  it('does not ask for a shorter vector when the model answer is already short enough', async () => {
+    vi.mocked(callLlmEmbeddings).mockResolvedValue([[1, 0]])
+    render(view())
+    fireEvent.click(await screen.findByRole('button', { name: 'Question' }))
+
+    fireEvent.change(screen.getByLabelText(/^Question/), { target: { value: 'q' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find the question on the map' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('2 dimensions but the chunk vectors have 3'))
+    expect(callLlmEmbeddings).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses a question vector whose dimension differs from the chunk vectors', async () => {
     vi.mocked(callLlmEmbeddings).mockResolvedValue([[1, 0]])
     render(view())
