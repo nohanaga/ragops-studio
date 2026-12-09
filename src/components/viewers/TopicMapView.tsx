@@ -31,7 +31,6 @@ const MODES = [
 const SAMPLINGS: TopicGraphSampling[] = ['none', 'balanced', 'diverse']
 const NEAREST_TOPICS = 5
 const MAX_K = 50
-const MAX_GROUP_OPTIONS = 200
 
 const fill = (template: string, values: Record<string, string | number>) =>
   Object.entries(values).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, String(value)), template)
@@ -244,7 +243,7 @@ export function TopicMapView({ profile, language, theme, hierarchy, chunks, labe
           </label>
           <label className="field"><span className="field__label">{t('kgMapGroupValue')}</span>
             <select className="field__input" value={cardValue} disabled={groupList.length === 0} onChange={(event) => setCardChoice(event.target.value)}>
-              {groupList.slice(0, MAX_GROUP_OPTIONS).map((group) => <option key={group.value} value={group.value}>{`${shortGroupLabel(group.value, 60)} (${group.chunks})`}</option>)}
+              {groupList.map((group) => <option key={group.value} value={group.value}>{`${shortGroupLabel(group.value, 60)} (${group.chunks})`}</option>)}
             </select>
           </label>
         </>}

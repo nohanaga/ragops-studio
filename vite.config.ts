@@ -27,6 +27,7 @@ import {
   isTrustedLocalRequest,
   resolveAzureScopeForHost,
 } from './scripts/dev/azureIdentityPlugin'
+import { resolveProxyUpstream } from './scripts/dev/proxyUpstream'
 
 /**
  * Allow-list for proxy targets.
@@ -517,8 +518,15 @@ function aiSearchDynamicProxyPlugin(): Plugin {
             return
           }
 
-          // Preserve the original path/query under /api-proxy.
-          const upstream = new URL(req.url ?? '/', targetUrl.origin)
+          // Preserve the original path/query under /api-proxy. A path that would leave the validated origin
+          // (for example `//other.example/x`) is refused: credentials are attached by the validated host.
+          const upstream = resolveProxyUpstream(req.url ?? '/', targetUrl)
+          if (!upstream) {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ error: { message: 'The request path must stay on the x-ais-proxy-target origin' } }))
+            return
+          }
 
           const method = String(req.method ?? 'GET').toUpperCase()
           let body: Buffer | undefined

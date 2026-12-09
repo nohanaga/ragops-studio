@@ -525,13 +525,14 @@ export async function callLlmEmbeddings(params: CallLlmEmbeddingsParams): Promis
   if (inputs.length === 0) return []
 
   const url = buildEmbeddingsUrl(config)
-  const authHeaders = buildProviderAuthHeaders(await resolveLlmAuth(config.auth, signal), config.provider)
 
   const out: number[][] = new Array(inputs.length)
   for (let start = 0; start < inputs.length; start += EMBED_BATCH_SIZE) {
     if (signal?.aborted) throw new Error('aborted')
     const batch = inputs.slice(start, start + EMBED_BATCH_SIZE)
     const body = buildEmbeddingsRequestBody(config, batch)
+    // Resolved for every batch: an Azure sign-in token can expire during a long job, and the cache renews it near expiry.
+    const authHeaders = buildProviderAuthHeaders(await resolveLlmAuth(config.auth, signal), config.provider)
 
     let res: Response
     try {

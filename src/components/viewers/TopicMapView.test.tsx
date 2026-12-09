@@ -85,6 +85,24 @@ describe('TopicMapView', () => {
     await screen.findByText('The 4 chunks of this document fall in 1 island(s).')
   })
 
+  it('offers every loaded document, not only the first few hundred', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => `m${index}`)
+    const manyChunks: TopicWheelChunks = {
+      ...chunks,
+      vectors: new Map(many.map((key, index) => [key, [Math.cos(index), Math.sin(index), (index % 7) / 7]])),
+      assignments: new Map(many.map((key) => [key, { leafId: 'topic:1', score: 1 }])),
+    }
+    vi.mocked(loadChunkFields).mockResolvedValue(new Map(many.map((key, index) => [key, { title: `Doc ${index}` }])))
+    render(view({ chunks: manyChunks }))
+    fireEvent.click(await screen.findByRole('button', { name: 'One document' }))
+
+    await screen.findByText('The 1 chunks of this document fall in 1 island(s).')
+    const options = within(screen.getByLabelText('Document')).getAllByRole('option')
+    expect(options).toHaveLength(250)
+    fireEvent.change(screen.getByLabelText('Document'), { target: { value: 'Doc 249' } })
+    expect(screen.getByLabelText('Document')).toHaveValue('Doc 249')
+  })
+
   it('explains that a question needs an embeddings profile when there is none', async () => {
     render(view({ sharedLlm: { profiles: [], resolve: () => { throw new Error('unused') } } as unknown as SharedLlmConfig }))
     fireEvent.click(await screen.findByRole('button', { name: 'Question' }))

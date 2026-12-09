@@ -65,6 +65,8 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
   const viewRef = useRef<View | null>(null)
   const sizeRef = useRef({ width: 0, height: 0, ratio: 1 })
   const labelBoxesRef = useRef<LabelBox[]>([])
+  // What a reset fits: the result of the question (`fitKeys`) after an automatic zoom, every dot after a double-click.
+  const fitScopeRef = useRef<'result' | 'all'>('result')
   const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const latest = useRef({ dots, islands, question, links, marks, fitKeys, selectedKey, colors })
   const [hover, setHover] = useState<Hover | null>(null)
@@ -76,9 +78,9 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
     if (!canvas || !context || width === 0 || height === 0) return
     const current = latest.current
     if (!viewRef.current) {
-      const wanted = new Set(current.fitKeys)
+      const wanted = new Set(fitScopeRef.current === 'all' ? [] : current.fitKeys)
       const points = (wanted.size > 0 ? current.dots.filter((dot) => wanted.has(dot.key)) : current.dots).map((dot) => [dot.x, dot.y] as const)
-      if (current.question && wanted.size > 0) points.push([current.question.x, current.question.y])
+      if (current.question) points.push([current.question.x, current.question.y])
       viewRef.current = fitView(points, width, height)
     }
     const view = viewRef.current
@@ -252,6 +254,7 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
   })
 
   useEffect(() => {
+    fitScopeRef.current = 'result'
     viewRef.current = null
     draw()
   }, [fitToken, draw])
@@ -337,7 +340,7 @@ export function TopicMapCanvas({ dots, islands, question, links = [], marks = []
     <canvas ref={canvasRef} className="topicMap__canvas" role="img" aria-label={ariaLabel}
       onPointerDown={(event) => { dragRef.current = { x: event.clientX, y: event.clientY, moved: false }; event.currentTarget.setPointerCapture?.(event.pointerId) }}
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => setHover(null)}
-      onDoubleClick={() => { viewRef.current = null; draw() }} />
+      onDoubleClick={() => { fitScopeRef.current = 'all'; viewRef.current = null; draw() }} />
     {hover && <div className="topicMap__tip" style={{ left: hover.left + 14, top: hover.top + 14 }}>{hover.text}</div>}
   </div>
 }

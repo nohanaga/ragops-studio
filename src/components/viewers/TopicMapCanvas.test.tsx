@@ -89,6 +89,27 @@ describe('TopicMapCanvas', () => {
     expect(onSelectChunk).not.toHaveBeenCalled()
   })
 
+  it('fits the dots of the result at first and every dot after a double-click', () => {
+    const onSelectChunk = vi.fn()
+    const { container } = render(canvas({
+      dots: [dot('a', 0), dot('b', 1), dot('c', 10)], islands: [], fitKeys: ['a', 'b'], onSelectChunk,
+    }))
+    const target = container.querySelector('canvas')!
+    const click = (x: number) => {
+      fireEvent.pointerDown(target, { clientX: x, clientY: 200, pointerId: 1 })
+      fireEvent.pointerUp(target, { clientX: x, clientY: 200, pointerId: 1 })
+    }
+
+    // Fitted to a and b: b is at the right edge, and c is far outside the canvas.
+    click(764)
+    expect(onSelectChunk).toHaveBeenLastCalledWith('b')
+
+    fireEvent.doubleClick(target)
+    // Fitted to every dot: c is at the right edge now.
+    click(764)
+    expect(onSelectChunk).toHaveBeenLastCalledWith('c')
+  })
+
   it('shows the tip of the chunk under the pointer', () => {
     const { container, getByText } = render(canvas())
 

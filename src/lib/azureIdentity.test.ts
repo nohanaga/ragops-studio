@@ -136,4 +136,29 @@ describe('azureIdentity LLM auth', () => {
     expect(vectors).toEqual([[0.1, 0.2]])
     expect(observedAuthorization).toBe('Bearer aad-token')
   })
+
+  it('resolves the token again for every embeddings batch so that a long job does not outlive it', async () => {
+    let tokenCalls = 0
+    const observed: Array<string | null> = []
+    server.use(
+      // Within the refresh margin, so the cache cannot serve the next batch.
+      http.get('/local-api/azure-identity/token', () => {
+        tokenCalls += 1
+        return HttpResponse.json({ token: `aad-token-${tokenCalls}`, expiresOnTimestamp: Date.now() + 30 * 1000 })
+      }),
+      http.post('https://my.openai.azure.com/openai/deployments/emb/embeddings', async ({ request }) => {
+        observed.push(request.headers.get('authorization'))
+        const { input } = await request.json() as { input: string[] }
+        return HttpResponse.json({ data: input.map((_, index) => ({ index, embedding: [index] })) })
+      }),
+    )
+
+    const vectors = await callLlmEmbeddings({
+      config: { provider: 'azure-openai', endpoint: 'https://my.openai.azure.com', auth: { mode: 'azureIdentity' }, model: 'emb', apiVersion: '2024-10-21' },
+      inputs: Array.from({ length: 17 }, (_, index) => `text ${index}`),
+    })
+
+    expect(vectors).toHaveLength(17)
+    expect(observed).toEqual(['Bearer aad-token-1', 'Bearer aad-token-2'])
+  })
 })
