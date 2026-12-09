@@ -451,6 +451,10 @@ export function AppLayout(props: {
     () => centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor' ? [centerTab] : [],
   )
   const [ontologyJson, setOntologyJson] = useState(EMPTY_ONTOLOGY)
+  // centerTab can become a graph tool without openGraphTool (e.g. restored after a reload), so register it here.
+  if ((centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor') && !graphToolTabs.includes(centerTab)) {
+    setGraphToolTabs([...graphToolTabs, centerTab])
+  }
   const graphTabs = [...new Set([
     ...graphToolTabs,
     ...(centerTab === 'knowledge-graph-playground' || centerTab === 'ontology-editor' ? [centerTab] : []),
