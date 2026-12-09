@@ -10,6 +10,13 @@
  * proxy (`/api-proxy`) to avoid CORS issues.
  */
 
+import {
+  AZURE_IDENTITY_PLACEHOLDER,
+  AZURE_IDENTITY_PROXY_HEADER,
+  AZURE_IDENTITY_PROXY_HEADER_VALUE,
+  AZURE_IDENTITY_UNAVAILABLE_MESSAGE,
+} from './azureIdentity'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -65,8 +72,16 @@ export function normalizeStorageResourceIdInput(input: string): string {
  * - When `bearerToken` is provided an `Authorization: Bearer` header is used
  *   instead (no SAS in the URL).  This works when the storage account has
  *   *Allow shared key access* disabled.
+ * - When `bearerToken` is `AZURE_IDENTITY_PLACEHOLDER` the dev proxy attaches
+ *   a DefaultAzureCredential token instead (see `blobFetch`).
  */
 function resolveBlobAuth(sasToken?: string, bearerToken?: string): { urlSuffix: string; authHeaders: Record<string, string> } {
+  if (bearerToken?.trim() === AZURE_IDENTITY_PLACEHOLDER) {
+    return {
+      urlSuffix: '',
+      authHeaders: { [AZURE_IDENTITY_PROXY_HEADER]: AZURE_IDENTITY_PROXY_HEADER_VALUE },
+    }
+  }
   if (bearerToken) {
     const token = bearerToken.trim()
     return {
@@ -219,6 +234,9 @@ async function blobFetch(url: string, init?: RequestInit): Promise<Response> {
     // Mark as idempotent so the proxy can retry on transient errors.
     headers.set('x-ais-idempotent', '1')
     return fetch(proxyUrl, { ...init, headers })
+  }
+  if (new Headers(init?.headers).has(AZURE_IDENTITY_PROXY_HEADER)) {
+    throw new Error(AZURE_IDENTITY_UNAVAILABLE_MESSAGE)
   }
   return fetch(url, init)
 }

@@ -13,7 +13,7 @@
  */
 
 import type { LlmAuth, LlmAuthMode } from './llmAuth'
-import { LlmAuthError, isLlmAuthStatus } from './llmAuth'
+import { LlmAuthError, isLlmAuthStatus, resolveLlmAuth } from './llmAuth'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -72,6 +72,10 @@ export function buildProviderAuthHeaders(
   if (LOCAL_PROVIDERS.has(provider)) {
     const k = (auth.apiKey ?? '').trim() || 'none'
     return { Authorization: `Bearer ${k}` }
+  }
+
+  if (auth.mode === 'azureIdentity') {
+    throw new Error('Azure sign-in auth must be resolved with resolveLlmAuth() before building headers')
   }
 
   if (auth.mode === 'bearer') {
@@ -367,7 +371,7 @@ export async function callLlmChat(params: CallLlmChatParams): Promise<string> {
   }
 
   const url = buildChatCompletionsUrl(config)
-  const authHeaders = buildProviderAuthHeaders(config.auth, config.provider)
+  const authHeaders = buildProviderAuthHeaders(await resolveLlmAuth(config.auth, signal), config.provider)
   const retryPrompts = contentFilterRetryUserPrompts
     .map((prompt) => prompt.trim())
     .filter((prompt) => prompt.length > 0 && prompt !== userPrompt.trim())
@@ -521,7 +525,7 @@ export async function callLlmEmbeddings(params: CallLlmEmbeddingsParams): Promis
   if (inputs.length === 0) return []
 
   const url = buildEmbeddingsUrl(config)
-  const authHeaders = buildProviderAuthHeaders(config.auth, config.provider)
+  const authHeaders = buildProviderAuthHeaders(await resolveLlmAuth(config.auth, signal), config.provider)
 
   const out: number[][] = new Array(inputs.length)
   for (let start = 0; start < inputs.length; start += EMBED_BATCH_SIZE) {
@@ -575,7 +579,7 @@ export const PROVIDER_DEFAULTS: Record<
   LlmProviderType,
   { endpoint: string; apiVersion: string; authModes: LlmAuthMode[] }
 > = {
-  'azure-openai': { endpoint: '', apiVersion: '2024-10-21', authModes: ['apiKey', 'bearer'] },
+  'azure-openai': { endpoint: '', apiVersion: '2024-10-21', authModes: ['apiKey', 'bearer', 'azureIdentity'] },
   openai: { endpoint: 'https://api.openai.com', apiVersion: '', authModes: ['apiKey'] },
   'foundry-local': { endpoint: 'http://localhost:5272', apiVersion: '', authModes: ['apiKey'] },
   lmstudio: { endpoint: 'http://localhost:1234', apiVersion: '', authModes: ['apiKey'] },

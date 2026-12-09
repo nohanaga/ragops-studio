@@ -6,6 +6,12 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import {
+  AZURE_IDENTITY_PLACEHOLDER,
+  AZURE_IDENTITY_PROXY_HEADER,
+  AZURE_IDENTITY_PROXY_HEADER_VALUE,
+  AZURE_IDENTITY_UNAVAILABLE_MESSAGE,
+} from './azureIdentity';
 import type { ConnectionProfile, SearchApiVersion } from './model';
 import { getSearchApiCapabilities } from './searchApiCapabilities';
 import { translations, type Language } from './translations';
@@ -122,12 +128,23 @@ function normalizeRawEndpoint(endpoint: string): string {
 }
 
 function getQuerySourceAuthorizationHeaderValue(profile: ConnectionProfile): string | null {
+  if (profile.querySourceAuthorizationMode === 'azureIdentity') {
+    if (profile.useQuerySourceAuthorization !== true) return null;
+    // The dev proxy swaps this placeholder for the signed-in user's token.
+    if (!isUsingDevProxy(profile)) throw new Error(AZURE_IDENTITY_UNAVAILABLE_MESSAGE);
+    return AZURE_IDENTITY_PLACEHOLDER;
+  }
   const value = profile.querySourceAuthorization?.trim();
   if (!value) return null;
   // Backward compatibility: if the flag is missing in existing data,
   // send the header when a value is present (legacy behavior).
   if (profile.useQuerySourceAuthorization === false) return null;
   return value;
+}
+
+/** Direct-request fallbacks cannot carry the placeholder because no proxy replaces it. */
+function withoutAzureIdentityPlaceholder(value: string | null): string | null {
+  return value === AZURE_IDENTITY_PLACEHOLDER ? null : value;
 }
 
 function makeAuthHeaders(
@@ -142,6 +159,16 @@ function makeAuthHeaders(
   if (profile.authType === 'apiKey') {
     if (!profile.apiKey) throw new Error(tr(lang, 'restErrorApiKeyUnset'));
     return proxyTarget ? { 'api-key': profile.apiKey, 'x-ais-proxy-target': proxyTarget } : { 'api-key': profile.apiKey };
+  }
+
+  if (profile.authType === 'azureIdentity') {
+    // Only the dev proxy can attach the token; a direct request has no credential.
+    if (!useDevProxy) return {};
+    if (!proxyTarget) throw new Error(tr(lang, 'restErrorAzureIdentityDevProxyOnly'));
+    return {
+      [AZURE_IDENTITY_PROXY_HEADER]: AZURE_IDENTITY_PROXY_HEADER_VALUE,
+      'x-ais-proxy-target': proxyTarget,
+    };
   }
 
   if (profile.authType === 'bearer') {
@@ -346,7 +373,8 @@ export async function searchDocuments(input: {
     'x-ms-client-request-id': clientRequestId,
     ...makeAuthHeaders(input.profile, lang, { useDevProxy: false }),
   };
-  if (qsa) fallbackHeaders['x-ms-query-source-authorization'] = qsa;
+  const fallbackQsa = withoutAzureIdentityPlaceholder(qsa);
+  if (fallbackQsa) fallbackHeaders['x-ms-query-source-authorization'] = fallbackQsa;
 
   let res: Response;
   let resultUrl = url;
@@ -466,7 +494,8 @@ async function postIndexDocumentsOperation(input: {
     'x-ms-client-request-id': clientRequestId,
     ...makeAuthHeaders(input.profile, lang, { useDevProxy: false }),
   };
-  if (qsa) fallbackHeaders['x-ms-query-source-authorization'] = qsa;
+  const fallbackQsa = withoutAzureIdentityPlaceholder(qsa);
+  if (fallbackQsa) fallbackHeaders['x-ms-query-source-authorization'] = fallbackQsa;
 
   let res: Response;
   let resultUrl = url;

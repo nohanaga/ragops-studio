@@ -7,9 +7,14 @@
  *
  * Bearer tokens are expected to be obtained out-of-band by the user, e.g. via
  * `az account get-access-token --resource https://cognitiveservices.azure.com`.
+ * Alternatively the `azureIdentity` mode lets the dev server obtain tokens with
+ * `DefaultAzureCredential` (see `azureIdentity.ts`); it is resolved to a bearer
+ * token right before each request by `resolveLlmAuth`.
  */
 
-export type LlmAuthMode = 'apiKey' | 'bearer'
+import { getAzureIdentityToken } from './azureIdentity'
+
+export type LlmAuthMode = 'apiKey' | 'bearer' | 'azureIdentity'
 
 export interface LlmAuth {
   mode: LlmAuthMode
@@ -21,10 +26,29 @@ export interface LlmAuth {
 export const AOAI_AAD_RESOURCE = 'https://cognitiveservices.azure.com'
 
 /**
+ * Turn an `azureIdentity` auth into a short-lived `bearer` auth. Other modes
+ * are returned unchanged. The token is never stored on the profile.
+ */
+export async function resolveLlmAuth(auth: LlmAuth, signal?: AbortSignal): Promise<LlmAuth> {
+  if (auth.mode !== 'azureIdentity') return auth
+  return { mode: 'bearer', bearerToken: await getAzureIdentityToken('cognitiveservices', signal) }
+}
+
+/** Whether the auth carries (or can obtain) a credential. */
+export function hasLlmCredential(auth: LlmAuth): boolean {
+  if (auth.mode === 'azureIdentity') return true
+  const value = auth.mode === 'bearer' ? auth.bearerToken : auth.apiKey
+  return Boolean(value?.trim())
+}
+
+/**
  * Build the appropriate auth header(s) for an LLM HTTP call.
  * Throws when the selected mode lacks its credential.
  */
 export function buildLlmAuthHeaders(auth: LlmAuth): Record<string, string> {
+  if (auth.mode === 'azureIdentity') {
+    throw new Error('Azure sign-in auth must be resolved with resolveLlmAuth() before building headers')
+  }
   if (auth.mode === 'bearer') {
     const t = (auth.bearerToken ?? '').trim()
     if (!t) throw new Error('Bearer token is required for Entra ID authentication')
@@ -77,6 +101,13 @@ export function formatLlmAuthErrorMessage(
 ): string {
   const cli = buildAadCliCommand()
   if (lang === 'ja') {
+    if (err.authMode === 'azureIdentity') {
+      return (
+        `Azure OpenAI の認証に失敗しました (HTTP ${err.status})。` +
+        `サインイン中のアカウントに Cognitive Services OpenAI User ロールが付与されているか、` +
+        `別のテナントにサインインしていないかを確認してください (az login で再サインインできます)。`
+      )
+    }
     if (err.authMode === 'bearer') {
       return (
         `Azure OpenAI の認証に失敗しました (HTTP ${err.status})。` +
@@ -87,6 +118,12 @@ export function formatLlmAuthErrorMessage(
     return (
       `Azure OpenAI の認証に失敗しました (HTTP ${err.status})。` +
       `API Key が正しいか、ローテーションされていないかを確認してください。`
+    )
+  }
+  if (err.authMode === 'azureIdentity') {
+    return (
+      `Azure OpenAI authentication failed (HTTP ${err.status}). ` +
+      `Check that the signed-in account has the Cognitive Services OpenAI User role and that you are signed in to the right tenant (run az login to sign in again).`
     )
   }
   if (err.authMode === 'bearer') {

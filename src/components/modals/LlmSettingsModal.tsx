@@ -13,8 +13,10 @@ import type { LlmModelProfile } from '../../lib/model'
 import { PROVIDER_DEFAULTS } from '../../lib/llmProvider'
 import { LlmConfigForm } from '../builders/LlmConfigForm'
 import { buildAadCliCommand } from '../../lib/llmAuth'
-import type { AppSettings, ConnectionProfile } from '../../lib/model'
+import type { AppSettings, AuthType, ConnectionProfile } from '../../lib/model'
+import { isAzureIdentitySupported } from '../../lib/azureIdentity'
 import { sanitizeEndpoint } from '../../utils'
+import { AzureIdentityStatusNotice } from '../AzureIdentityStatusNotice'
 import { InfoTooltip } from '../InfoTooltip'
 
 export interface LlmSettingsModalProps {
@@ -47,6 +49,9 @@ export function LlmSettingsModal({ open, onClose, t, language, sharedLlm, settin
   }, [open, onClose])
 
   if (!open) return null
+
+  const azureIdentitySupported = isAzureIdentitySupported()
+  const usesAzureIdentityForQuerySource = activeProfile?.querySourceAuthorizationMode === 'azureIdentity'
 
   function handleAdd() {
     const id = generateLlmProfileId()
@@ -162,11 +167,14 @@ export function LlmSettingsModal({ open, onClose, t, language, sharedLlm, settin
               </label>
               <label className="field">
                 <span className="field__label">{t('authType')}</span>
-                <select className="field__input" value={activeProfile?.authType ?? 'apiKey'} onChange={(event) => patchActiveProfile({ authType: event.target.value as 'apiKey' | 'bearer' })}>
+                <select className="field__input" value={activeProfile?.authType ?? 'apiKey'} onChange={(event) => patchActiveProfile({ authType: event.target.value as AuthType })}>
                   <option value="apiKey">API Key</option><option value="bearer">Bearer (Entra ID)</option>
+                  {(azureIdentitySupported || activeProfile?.authType === 'azureIdentity') && <option value="azureIdentity">{t('authTypeAzureIdentity')}</option>}
                 </select>
               </label>
-              {activeProfile?.authType === 'apiKey' ? (
+              {activeProfile?.authType === 'azureIdentity' ? (
+                <AzureIdentityStatusNotice t={t} rolesKey="azureIdentityRolesSearch" requireUser={usesAzureIdentityForQuerySource} />
+              ) : activeProfile?.authType === 'apiKey' ? (
                 <label className="field">
                   <span className="field__label">
                     {t('apiKey')}
@@ -228,18 +236,37 @@ export function LlmSettingsModal({ open, onClose, t, language, sharedLlm, settin
                     value={activeProfile?.querySourceAuthorization ?? ''}
                     onChange={(event) => patchActiveProfile({ querySourceAuthorization: event.target.value })}
                     placeholder={t('placeholderOptional')}
+                    disabled={usesAzureIdentityForQuerySource}
                   />
                   <button
                     type="button"
                     className="btn btn--icon"
                     onClick={() => openJwtDecoder(activeProfile?.querySourceAuthorization ?? '')}
-                    disabled={!activeProfile?.querySourceAuthorization?.trim()}
+                    disabled={usesAzureIdentityForQuerySource || !activeProfile?.querySourceAuthorization?.trim()}
                     title={t('jwtDecodeTitle')}
                   >
                     <i className="bi bi-eye" />
                   </button>
                 </div>
+                {(azureIdentitySupported || usesAzureIdentityForQuerySource) && (
+                  <label className="agenticKsOption">
+                    <input
+                      className="agenticKsOption__checkbox"
+                      type="checkbox"
+                      checked={usesAzureIdentityForQuerySource}
+                      onChange={(event) => patchActiveProfile(
+                        event.target.checked
+                          ? { querySourceAuthorizationMode: 'azureIdentity', useQuerySourceAuthorization: true }
+                          : { querySourceAuthorizationMode: 'manual' },
+                      )}
+                    />
+                    <span>{t('querySourceAuthAzureIdentity')}</span>
+                  </label>
+                )}
               </div>
+              {usesAzureIdentityForQuerySource && activeProfile?.authType !== 'azureIdentity' && (
+                <AzureIdentityStatusNotice t={t} rolesKey="azureIdentityRolesSearch" requireUser />
+              )}
               <label className="field"><span className="field__label">{t('displayTitleFields')}</span><input className="field__input" value={settings.displayTitleFields ?? 'title,name,id,key,documentId,chunkId,path,url,metadata_storage_name'} onChange={(event) => patchSettings({ displayTitleFields: event.target.value })} /></label>
               <label className="field"><span className="field__label">{t('displayTextFields')}</span><input className="field__input" value={settings.displayTextFields ?? 'text,content,description,chunk'} onChange={(event) => patchSettings({ displayTextFields: event.target.value })} /></label>
             </div>

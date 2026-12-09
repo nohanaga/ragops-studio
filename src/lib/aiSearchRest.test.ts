@@ -326,6 +326,57 @@ describe('lib/aiSearchRest', () => {
     }
   })
 
+  it('asks the dev proxy to attach Azure sign-in tokens instead of sending a token from the browser', async () => {
+    const observed: Record<string, string | null> = {}
+    server.use(
+      http.post('/api-proxy/indexes/myindex/docs/search', async ({ request }) => {
+        observed.auth = request.headers.get('x-ais-auth')
+        observed.authorization = request.headers.get('authorization')
+        observed.apiKey = request.headers.get('api-key')
+        observed.target = request.headers.get('x-ais-proxy-target')
+        observed.querySource = request.headers.get('x-ms-query-source-authorization')
+        return HttpResponse.json({ value: [] })
+      }),
+    )
+
+    const result = await searchDocuments({
+      profile: {
+        endpoint: 'https://example.search.windows.net',
+        apiVersion: '2025-09-01',
+        authType: 'azureIdentity',
+        querySourceAuthorizationMode: 'azureIdentity',
+        useQuerySourceAuthorization: true,
+      },
+      indexName: 'myindex',
+      apiVersion: '2025-09-01',
+      body: { search: 'hi' },
+      language: 'en',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(observed).toEqual({
+      auth: 'azure-identity',
+      authorization: null,
+      apiKey: null,
+      target: 'https://example.search.windows.net',
+      querySource: 'azure-identity',
+    })
+  })
+
+  it('rejects Azure sign-in for endpoints the dev proxy cannot reach', async () => {
+    await expect(searchDocuments({
+      profile: {
+        endpoint: 'https://search.internal.example',
+        apiVersion: '2025-09-01',
+        authType: 'azureIdentity',
+      },
+      indexName: 'myindex',
+      apiVersion: '2025-09-01',
+      body: { search: 'hi' },
+      language: 'en',
+    })).rejects.toThrow('Azure sign-in works only through the dev server')
+  })
+
   it('normalizes error shape and message from service JSON', async () => {
     server.use(
       http.post('/api-proxy/indexes/myindex/docs/search', async () => {

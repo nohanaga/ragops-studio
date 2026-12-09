@@ -471,11 +471,7 @@ export function EvalDatasetGenerator(props: EvalDatasetGeneratorProps) {
         : resolvedIsLocal
           ? (resolvedLlm.endpoint.trim() || PROVIDER_DEFAULTS[resolvedLlm.provider].endpoint)
           : resolvedLlm.endpoint.trim(),
-      llmAuth: resolvedIsLocal
-        ? { mode: 'apiKey', apiKey: 'none' }
-        : (resolvedLlm.provider === 'openai' ? 'apiKey' : resolvedLlm.authMode) === 'bearer'
-          ? { mode: 'bearer', bearerToken: resolvedLlm.bearerToken.trim() }
-          : { mode: 'apiKey', apiKey: resolvedLlm.apiKey.trim() },
+      llmAuth: resolvedLlm.buildAuth(),
       llmDeployment: resolvedLlm.deployment.trim(),
       llmApiVersion: resolvedLlm.provider === 'azure-openai'
         ? (resolvedLlm.apiVersion.trim() || PROVIDER_DEFAULTS['azure-openai'].apiVersion)
@@ -493,11 +489,7 @@ export function EvalDatasetGenerator(props: EvalDatasetGeneratorProps) {
             : embIsLocal
               ? (embLlm.endpoint.trim() || PROVIDER_DEFAULTS[embLlm.provider].endpoint)
               : embLlm.endpoint.trim(),
-          embeddingAuth: embIsLocal
-            ? { mode: 'apiKey' as const, apiKey: 'none' }
-            : (embLlm.provider === 'openai' ? 'apiKey' : embLlm.authMode) === 'bearer'
-              ? { mode: 'bearer' as const, bearerToken: embLlm.bearerToken.trim() }
-              : { mode: 'apiKey' as const, apiKey: embLlm.apiKey.trim() },
+          embeddingAuth: embLlm.buildAuth(),
           embeddingDeployment: embLlm.deployment.trim() || undefined,
           embeddingApiVersion: embLlm.provider === 'azure-openai'
             ? (embLlm.apiVersion.trim() || PROVIDER_DEFAULTS['azure-openai'].apiVersion)

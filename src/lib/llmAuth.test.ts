@@ -81,4 +81,12 @@ describe('formatLlmAuthErrorMessage', () => {
     expect(formatLlmAuthErrorMessage(err, 'en')).toMatch(/API key/i)
     expect(formatLlmAuthErrorMessage(err, 'ja')).toContain('API Key')
   })
+
+  it('points to the role and az login for azureIdentity mode', () => {
+    const err = new LlmAuthError(403, 'azureIdentity', 'Forbidden')
+    expect(formatLlmAuthErrorMessage(err, 'en')).toContain('Cognitive Services OpenAI User')
+    expect(formatLlmAuthErrorMessage(err, 'en')).toContain('az login')
+    expect(formatLlmAuthErrorMessage(err, 'ja')).toContain('Cognitive Services OpenAI User')
+    expect(formatLlmAuthErrorMessage(err, 'ja')).not.toContain(buildAadCliCommand())
+  })
 })
