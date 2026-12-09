@@ -11,8 +11,9 @@ const rest = vi.hoisted(() => ({
 vi.mock('./aiSearchRest', () => rest)
 
 import {
-  findNearestLeafTopics, loadChunkKeys, loadChunkText, loadChunkVectors, loadTopicHierarchy, loadWheelChunks, MAX_WHEEL_CHUNKS, pickChunkTextField,
-  resolveTopicGraphBinding, resolveTopicGraphBindingForTopicIndex, TopicGraphReadError, type TopicGraphBinding,
+  findNearestLeafTopics, findNearestTopics, loadChunkFields, loadChunkKeys, loadChunkText, loadChunkVectors, loadTopicHierarchy, loadWheelChunks, MAX_WHEEL_CHUNKS,
+  pickChunkGroupFields, pickChunkTextField, resolveTopicGraphBinding, resolveTopicGraphBindingForTopicIndex, searchChunksWithTopicGraph, TopicGraphReadError,
+  vectorMetricOf, type TopicGraphBinding,
 } from './topicGraphReader'
 import { buildTopicHierarchy, TOPIC_GRAPH_NAME } from './topicGraphCoverage'
 
@@ -293,6 +294,15 @@ describe('loadWheelChunks', () => {
     await expect(loadWheelChunks(connection, 'topic-index', hierarchy)).resolves.toMatchObject({ keyField: 'id', textField: 'snippet' })
   })
 
+  it('keeps the vectors that it read and the content and topic index that they came from', async () => {
+    serve(['a', 'b'])
+
+    const chunks = await loadWheelChunks(connection, 'topic-index', hierarchy)
+
+    expect([...chunks.vectors]).toEqual([['a', [1, 0, 0]], ['b', [2, 0, 0]]])
+    expect(chunks.binding).toMatchObject({ contentIndex: 'content', topicIndex: 'topic-index', vectorField: 'vec' })
+  })
+
   it('reads at most the wheel limit of chunks and reports that the rest was left out', async () => {
     serve(Array.from({ length: MAX_WHEEL_CHUNKS + 1 }, (_, index) => `k${index}`))
 
@@ -316,6 +326,83 @@ describe('pickChunkTextField', () => {
     expect(pickChunkTextField(content(string('id', { key: true }), string('blob_url'), string('parent_id'), string('description')), 'id', 'v')).toBe('description')
     expect(pickChunkTextField(content(string('id', { key: true }), string('blob_url'), string('hidden', { retrievable: false }), string('tag', { searchable: false })), 'id', 'v')).toBeUndefined()
     expect(pickChunkTextField(content({ name: 'id', type: 'Edm.String', key: true }, { name: 'vec', type: 'Collection(Edm.Single)' }), 'id', 'vec')).toBeUndefined()
+  })
+})
+
+describe('pickChunkGroupFields', () => {
+  const content = (...fields: Array<Record<string, JsonValue>>) => ({ name: 'content', fields }) as TopicGraphBinding['topicDefinition']
+  const string = (name: string, extra: Record<string, JsonValue> = {}) => ({ name, type: 'Edm.String', ...extra })
+
+  it('lists the retrievable string fields, the usual document names first, without the key, the chunk body and the vector', () => {
+    const fields = content(
+      string('uid', { key: true }), string('snippet'), string('category'), string('blob_url'), string('title'), string('hidden', { retrievable: false }),
+      { name: 'tags', type: 'Collection(Edm.String)' }, { name: 'snippet_vector', type: 'Collection(Edm.Single)' },
+    )
+    expect(pickChunkGroupFields(fields, 'uid', 'snippet_vector', 'snippet')).toEqual(['title', 'blob_url', 'category'])
+  })
+
+  it('has no candidate when the index has no other string field', () => {
+    expect(pickChunkGroupFields(content(string('uid', { key: true })), 'uid', 'v')).toEqual([])
+  })
+})
+
+describe('vectorMetricOf', () => {
+  const index = (algorithm: Record<string, JsonValue>) => ({
+    name: 'content',
+    fields: [{ name: 'vec', type: 'Collection(Edm.Single)', vectorSearchProfile: 'profile' }],
+    vectorSearch: { profiles: [{ name: 'profile', algorithm: 'algo' }], algorithms: [{ name: 'algo', ...algorithm }] },
+  }) as TopicGraphBinding['topicDefinition']
+
+  it('follows the vector field to the metric of its algorithm', () => {
+    expect(vectorMetricOf(index({ kind: 'hnsw', hnswParameters: { metric: 'cosine' } }), 'vec')).toBe('cosine')
+    expect(vectorMetricOf(index({ kind: 'exhaustiveKnn', exhaustiveKnnParameters: { metric: 'dotProduct' } }), 'vec')).toBe('dotProduct')
+  })
+
+  it('does not guess a metric that the index does not name', () => {
+    expect(vectorMetricOf(index({ kind: 'hnsw' }), 'vec')).toBeUndefined()
+    expect(vectorMetricOf({ name: 'content', fields: [] } as TopicGraphBinding['topicDefinition'], 'vec')).toBeUndefined()
+  })
+})
+
+describe('loadChunkFields', () => {
+  it('reads the requested string fields of the chunks by key and leaves out chunks that do not exist', async () => {
+    rest.searchDocuments.mockResolvedValue(ok({ value: [{ id: 'a', title: ' Card A ' }, { id: 'b' }] }))
+
+    const values = await loadChunkFields(connection, binding(), ['a', 'b', 'c', 'a'], ['title'])
+
+    expect([...values]).toEqual([['a', { title: 'Card A' }], ['b', { title: '' }]])
+    expect(rest.searchDocuments.mock.calls[0][0]).toMatchObject({
+      indexName: 'content', body: { search: '*', filter: "id eq 'a' or id eq 'b' or id eq 'c'", select: 'id,title', top: 3 },
+    })
+  })
+})
+
+describe('findNearestTopics', () => {
+  it('asks the topic index for the nearest centroids with an exhaustive vector query and returns their scores', async () => {
+    rest.searchDocuments.mockResolvedValue(ok({ value: [{ subject_id: 'topic:2', '@search.score': 0.9 }, { subject_id: 'topic:1', '@search.score': 0.7 }, {}] }))
+
+    await expect(findNearestTopics(connection, binding(), [1, 0, 0], 3)).resolves.toEqual([{ leafId: 'topic:2', score: 0.9 }, { leafId: 'topic:1', score: 0.7 }])
+    expect(rest.searchDocuments.mock.calls[0][0]).toMatchObject({
+      indexName: 'topic-index',
+      body: { vectorQueries: [{ kind: 'vector', vector: [1, 0, 0], fields: 'object_vector', k: 3, exhaustive: true }], filter: "predicate eq 'HasCentroidVector'", top: 3 },
+    })
+  })
+})
+
+describe('searchChunksWithTopicGraph', () => {
+  it('runs a vector query on the content index with the chosen topic graph sampling and keeps the order of the service', async () => {
+    rest.searchDocuments.mockResolvedValue(ok({ value: [{ id: 'b', '@search.score': 0.8 }, { id: 'a', '@search.score': 0.9 }] }))
+
+    await expect(searchChunksWithTopicGraph(connection, binding(), [1, 0, 0], { sampling: 'diverse', k: 2 })).resolves.toEqual([{ key: 'b', score: 0.8 }, { key: 'a', score: 0.9 }])
+    expect(rest.searchDocuments.mock.calls[0][0]).toMatchObject({
+      indexName: 'content', apiVersion: '2026-11-01-preview',
+      body: { vectorQueries: [{ kind: 'vector', vector: [1, 0, 0], fields: 'vec', k: 2, topicGraph: { kind: 'diverse' } }], select: 'id', top: 2 },
+    })
+  })
+
+  it('reports a request failure', async () => {
+    rest.searchDocuments.mockResolvedValue(failure('Bad request'))
+    await expect(searchChunksWithTopicGraph(connection, binding(), [1], { sampling: 'none', k: 1 })).rejects.toMatchObject({ code: 'request' })
   })
 })
 

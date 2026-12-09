@@ -61,7 +61,7 @@ const hierarchy = buildTopicHierarchy([
 const profile = { endpoint: 'https://example.search.windows.net', apiVersion: '2026-11-01-preview', authType: 'apiKey', apiKey: 'test-key' } as ConnectionProfile
 const definition = { name: 'topic-index' }
 
-function view(kind: 'wheel' | 'tree' = 'wheel', topicDefinition: JsonObject = definition) {
+function view(kind: 'wheel' | 'tree' | 'map' = 'wheel', topicDefinition: JsonObject = definition) {
   return <TopicHierarchyView profile={profile} indexName="topic-index" definition={topicDefinition} language="en" theme="dark" view={kind} />
 }
 
@@ -74,6 +74,10 @@ function chunksResult(overrides: Partial<TopicWheelChunks> = {}): TopicWheelChun
     unassigned: 2,
     truncated: false,
     keyOrdered: true,
+    vectors: new Map(),
+    binding: {
+      sourceName: '', contentIndex: 'content', keyField: 'uid', vectorField: 'vec', profileName: 'topics', topicIndex: 'topic-index', topicDefinition: {},
+    },
     ...overrides,
   }
 }
@@ -185,6 +189,23 @@ describe('TopicHierarchyView', () => {
       render(view())
       await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cannot be read as an official TopicGraph index (graphName: entity)'))
       expect(chart.calls).toHaveLength(0)
+    })
+  })
+
+  describe('as a map', () => {
+    it('asks for the chunks first, reads them once, and then shows the map instead of a chart', async () => {
+      vi.mocked(loadWheelChunks).mockResolvedValue(chunksResult())
+      render(view('map'))
+
+      await screen.findByText('The map uses the vectors of the chunks. Select Load chunks to read them.')
+      expect(screen.queryByRole('img', { name: 'Topic chart' })).not.toBeInTheDocument()
+      expect(loadWheelChunks).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Load chunks' }))
+      expect(await screen.findByRole('button', { name: 'One document' })).toBeInTheDocument()
+      expect(loadWheelChunks).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('button', { name: 'Hide chunks' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('img', { name: 'Topic chart' })).not.toBeInTheDocument()
     })
   })
 

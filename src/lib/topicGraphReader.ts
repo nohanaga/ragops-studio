@@ -45,6 +45,10 @@ export type TopicGraphBinding = {
   textField?: string
   /** False when the key field is not sortable, so chunk keys cannot be requested in key order. Missing means sortable. */
   keySortable?: boolean
+  /** Retrievable string fields that can group chunks (for example the source document), best candidate first. */
+  groupFields?: string[]
+  /** Similarity metric of the vector field (`cosine`, `dotProduct`, `euclidean`), when the index definition names it. */
+  vectorMetric?: string
   profileName: string
   topicIndex: string
   topicDefinition: JsonObject
@@ -109,6 +113,45 @@ function topicGraphProfiles(index: JsonObject): JsonObject[] {
     ? vectorSearch.topicGraphProfiles.filter((item): item is JsonObject => isJsonObject(item)) : []
 }
 
+const GROUP_FIELD_NAMES = ['title', 'parent_id', 'blob_url', 'source', 'document_title', 'file_name', 'filename', 'name', 'url', 'uri']
+const MAX_GROUP_FIELDS = 12
+
+/**
+ * Lists the retrievable string fields that can group chunks by their source document, best candidate first: the usual
+ * names (`title`, `parent_id`, `blob_url`, ...) come first, then the other string fields in index order. The key, the
+ * vector and the chunk body are left out because they identify or hold the chunk itself.
+ */
+export function pickChunkGroupFields(content: JsonObject, keyField: string, vectorField: string, textField?: string): string[] {
+  const excluded = new Set([keyField, vectorField, textField ?? ''])
+  const names = topLevelFields(content)
+    .filter((field) => field.type === 'Edm.String' && field.retrievable !== false)
+    .map((field) => text(field.name))
+    .filter((name) => name !== '' && !excluded.has(name))
+  const rank = (name: string) => {
+    const index = GROUP_FIELD_NAMES.indexOf(name.toLowerCase())
+    return index === -1 ? GROUP_FIELD_NAMES.length : index
+  }
+  return names.map((name, order) => ({ name, order })).sort((left, right) => rank(left.name) - rank(right.name) || left.order - right.order)
+    .map((item) => item.name).slice(0, MAX_GROUP_FIELDS)
+}
+
+/** The similarity metric of the algorithm behind the vector field's profile, or undefined when the index does not name it. */
+export function vectorMetricOf(content: JsonObject, vectorField: string): string | undefined {
+  const vectorSearch = content.vectorSearch ?? null
+  if (!isJsonObject(vectorSearch)) return undefined
+  const profileName = text(topLevelFields(content).find((field) => text(field.name) === vectorField)?.vectorSearchProfile)
+  const profileList = Array.isArray(vectorSearch.profiles) ? vectorSearch.profiles.filter((item): item is JsonObject => isJsonObject(item)) : []
+  const algorithmName = text(profileList.find((item) => text(item.name) === profileName)?.algorithm)
+  const algorithmList = Array.isArray(vectorSearch.algorithms) ? vectorSearch.algorithms.filter((item): item is JsonObject => isJsonObject(item)) : []
+  const algorithm = algorithmList.find((item) => text(item.name) === algorithmName)
+  if (!algorithm) return undefined
+  for (const key of ['hnswParameters', 'exhaustiveKnnParameters']) {
+    const parameters = algorithm[key]
+    if (isJsonObject(parameters) && text(parameters.metric)) return text(parameters.metric)
+  }
+  return undefined
+}
+
 /** `onlyTopicIndex` limits the linked vector fields to the ones whose profile points at that topic index. */
 async function bindContentIndex(
   connection: TopicGraphConnection,
@@ -140,8 +183,10 @@ async function bindContentIndex(
   const topicDefinition = asObject(unwrap(await getIndexDefinition({
     profile, indexName: topicIndex, apiVersion: KNOWLEDGE_GRAPH_API_VERSION, language, signal,
   })), 'Topic index')
+  const textField = pickChunkTextField(content, keyField, vectorField)
   return {
-    sourceName, contentIndex, keyField, vectorField, textField: pickChunkTextField(content, keyField, vectorField), keySortable,
+    sourceName, contentIndex, keyField, vectorField, textField, keySortable,
+    groupFields: pickChunkGroupFields(content, keyField, vectorField, textField), vectorMetric: vectorMetricOf(content, vectorField),
     profileName, topicIndex, topicDefinition,
   }
 }
@@ -328,6 +373,10 @@ export type TopicWheelChunks = {
   truncated: boolean
   /** False when the key field is not sortable: the chunks that were read are then the first ones the service returned. */
   keyOrdered: boolean
+  /** Stored vector of every chunk that was read, by chunk key. The map view projects them to two dimensions. */
+  vectors: ReadonlyMap<string, readonly number[]>
+  /** The content index and topic index that the chunks were read from. */
+  binding: TopicGraphBinding
 }
 
 /** Places the chunks of the content index linked to the topic index into the leaf topics of `hierarchy`. Nothing is written. */
@@ -348,8 +397,96 @@ export async function loadWheelChunks(
   }
   return {
     contentIndex: binding.contentIndex, keyField: binding.keyField, textField: binding.textField,
-    assignments, unassigned: keys.length - assignments.size, truncated, keyOrdered: ordered,
+    assignments, unassigned: keys.length - assignments.size, truncated, keyOrdered: ordered, vectors, binding,
   }
+}
+
+/** Reads the given string fields of the given chunks. Keys that are missing from the index are left out. */
+export async function loadChunkFields(
+  connection: TopicGraphConnection,
+  binding: Pick<TopicGraphBinding, 'contentIndex' | 'keyField'>,
+  keys: readonly string[],
+  fields: readonly string[],
+): Promise<Map<string, Record<string, string>>> {
+  const values = new Map<string, Record<string, string>>()
+  const unique = [...new Set(keys)]
+  for (let start = 0; start < unique.length; start += CHUNK_VECTOR_BATCH_SIZE * 2) {
+    connection.signal?.throwIfAborted()
+    const batch = unique.slice(start, start + CHUNK_VECTOR_BATCH_SIZE * 2)
+    const page = documents(unwrap(await searchDocuments({
+      profile: connection.profile, indexName: binding.contentIndex, apiVersion: KNOWLEDGE_GRAPH_API_VERSION,
+      language: connection.language, signal: connection.signal,
+      body: {
+        search: '*',
+        filter: batch.map((key) => `${binding.keyField} eq ${literal(key)}`).join(' or '),
+        select: [binding.keyField, ...fields].join(','),
+        top: batch.length,
+      },
+    })))
+    for (const item of page) {
+      const key = text(item[binding.keyField])
+      if (!key) continue
+      values.set(key, Object.fromEntries(fields.map((field) => [field, typeof item[field] === 'string' ? (item[field] as string).trim() : ''])))
+    }
+  }
+  return values
+}
+
+/**
+ * Finds the `count` leaf topics whose centroids are nearest to a vector, nearest first. The centroids stay on the service,
+ * so the vector query returns each one's `@search.score` even though the centroid vector itself is not retrievable.
+ */
+export async function findNearestTopics(
+  connection: TopicGraphConnection,
+  binding: TopicGraphBinding,
+  vector: readonly number[],
+  count: number,
+): Promise<LeafAssignment[]> {
+  const fields = topicFields(binding.topicDefinition)
+  const found = documents(unwrap(await searchDocuments({
+    profile: connection.profile, indexName: binding.topicIndex, apiVersion: KNOWLEDGE_GRAPH_API_VERSION,
+    language: connection.language, signal: connection.signal,
+    body: {
+      vectorQueries: [{ kind: 'vector', vector: [...vector], fields: fields.vector, k: count, exhaustive: true }],
+      filter: `${fields.predicate} eq ${literal(TOPIC_PREDICATES.centroid)}`,
+      select: fields.subject,
+      top: count,
+    },
+  })))
+  return found.flatMap((item) => {
+    const leafId = text(item[fields.subject])
+    const score = item['@search.score']
+    return leafId ? [{ leafId, score: typeof score === 'number' ? score : 0 }] : []
+  })
+}
+
+export type TopicGraphSampling = 'none' | 'balanced' | 'diverse'
+export type ChunkHit = { key: string; score: number }
+
+/**
+ * Runs a vector query on the content index the way a retrieval would, with the given topic graph sampling, and returns
+ * the chunk keys in the order the service returned them (sampled results are not necessarily sorted by score).
+ */
+export async function searchChunksWithTopicGraph(
+  connection: TopicGraphConnection,
+  binding: TopicGraphBinding,
+  vector: readonly number[],
+  options: { sampling: TopicGraphSampling; k: number },
+): Promise<ChunkHit[]> {
+  const found = documents(unwrap(await searchDocuments({
+    profile: connection.profile, indexName: binding.contentIndex, apiVersion: KNOWLEDGE_GRAPH_API_VERSION,
+    language: connection.language, signal: connection.signal,
+    body: {
+      vectorQueries: [{ kind: 'vector', vector: [...vector], fields: binding.vectorField, k: options.k, topicGraph: { kind: options.sampling } }],
+      select: binding.keyField,
+      top: options.k,
+    },
+  })))
+  return found.flatMap((item) => {
+    const key = text(item[binding.keyField])
+    const score = item['@search.score']
+    return key ? [{ key, score: typeof score === 'number' ? score : 0 }] : []
+  })
 }
 
 /** Reads the body of one chunk. Returns undefined when the chunk is missing or its body is empty. */

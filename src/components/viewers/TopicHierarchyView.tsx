@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { JsonObject } from '../../app/json'
 import { useTopicChartColors } from '../../hooks/useTopicChartColors'
+import type { SharedLlmConfig } from '../../hooks/useSharedLlmConfig'
 import { KNOWLEDGE_GRAPH_API_VERSION } from '../../lib/knowledgeGraph'
 import type { ConnectionProfile } from '../../lib/model'
 import { describeTopicPath, type TopicHierarchy } from '../../lib/topicGraphCoverage'
@@ -16,6 +17,7 @@ import type { ThemePreference } from '../../types'
 import { TopicOutline } from './TopicOutline'
 
 const TopicEChart = lazy(() => import('./TopicEChart'))
+const TopicMapView = lazy(() => import('./TopicMapView').then((module) => ({ default: module.TopicMapView })))
 
 type ReadFailure = { code: TopicGraphReadErrorCode | 'unexpected' | 'needVersion'; detail: string }
 
@@ -71,13 +73,16 @@ const treeStyle = (layout: TreeLayout, visibleLeaves: number): CSSProperties => 
  * share the loaded hierarchy, the overlaid chunks and the selection. The hierarchy is read from the whole topic index,
  * not from the (possibly limited or filtered) documents that the graph view shows. Chunks are read only when the user asks.
  */
-export function TopicHierarchyView({ profile, indexName, definition, language, theme, view }: {
+export function TopicHierarchyView({ profile, indexName, definition, language, theme, view, sharedLlm, onOpenLlmSettings }: {
   profile: ConnectionProfile | null
   indexName: string
   definition: JsonObject
   language: Language
   theme: ThemePreference
-  view: 'wheel' | 'tree'
+  view: 'wheel' | 'tree' | 'map'
+  /** The LLM profiles; the map embeds a question with one of its embedding profiles. */
+  sharedLlm?: SharedLlmConfig
+  onOpenLlmSettings?: () => void
 }) {
   const t = (key: TranslationKey) => translations[language][key]
   const colors = useTopicChartColors(theme)
@@ -135,11 +140,11 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
   const failure = loading ? undefined : loaded?.failure
   const chunkData = chunkState.status === 'ready' ? chunkState.data : undefined
   const wheelChunks = useMemo(() => {
-    if (!chunkData || !showChunks) return undefined
+    if (!chunkData || (!showChunks && view !== 'map')) return undefined
     const byLeaf = new Map<string, string[]>()
     for (const [key, { leafId }] of chunkData.assignments) byLeaf.set(leafId, [...(byLeaf.get(leafId) ?? []), key])
     return byLeaf
-  }, [chunkData, showChunks])
+  }, [chunkData, showChunks, view])
   const labels = useMemo(() => chunkLabels(chunkData?.assignments.keys() ?? []), [chunkData])
   const focus = hierarchy && focusId ? hierarchy.topics.get(focusId) : undefined
   const animate = useMemo(() => typeof window.matchMedia !== 'function' || !window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
@@ -285,7 +290,7 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
               onClick={() => { setFocusId(id); setSelected(null) }}>{topicWheelLabel(hierarchy!.topics.get(id)!)}</button>
           </span>)}
         </nav>
-        : <div className="topicWheel__treeControls">
+        : view === 'map' ? <span /> : <div className="topicWheel__treeControls">
           <div className="actions actions--tight" role="group" aria-label={t('kgTreeLayout')}>
             {TREE_LAYOUTS.map((item) => <button key={item.id} type="button" className={`btn btn--sm ${treeLayout === item.id ? 'btn--primary' : 'btn--secondary'}`}
               aria-pressed={treeLayout === item.id} onClick={() => setTreeLayout(item.id)}>
@@ -303,12 +308,12 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
         </div>}
       <div className="actions actions--tight">
         {chunkState.status === 'ready'
-          ? <button type="button" className="btn btn--secondary btn--sm" aria-pressed={showChunks} onClick={toggleChunks}>
+          ? view !== 'map' && <button type="button" className="btn btn--secondary btn--sm" aria-pressed={showChunks} onClick={toggleChunks}>
             <i className={`bi ${showChunks ? 'bi-eye-slash' : 'bi-eye'} icon--mr6`} aria-hidden="true" />{t(showChunks ? 'kgWheelHideChunks' : 'kgWheelShowChunks')}
           </button>
           : <button type="button" className="btn btn--secondary btn--sm" disabled={!hierarchy || chunkState.status === 'loading'} onClick={() => void loadChunks()}>
             <i className={`bi ${chunkState.status === 'loading' ? 'bi-arrow-repeat spin' : 'bi-layers'} icon--mr6`} aria-hidden="true" />
-            {t(chunkState.status === 'loading' ? 'kgWheelChunksLoading' : 'kgWheelLoadChunks')}
+            {t(chunkState.status === 'loading' ? 'kgWheelChunksLoading' : view === 'map' ? 'kgMapLoadChunks' : 'kgWheelLoadChunks')}
           </button>}
       </div>
     </div>
@@ -321,12 +326,20 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
         <div className="topicWheel__stage topicWheel__stage--chart">
           <TopicOutline hierarchy={hierarchy} label={t('kgWheelOutline')} onActivate={activateTopic}
             activeId={selected?.kind === 'topic' ? selected.id : view === 'wheel' ? focus?.id : undefined} />
-          {wheel?.items.length === 0
-            ? <div className="field__hint topicWheel__chartLoading">{t('kgWheelEmpty')}</div>
-            : <Suspense fallback={chartFallback}>
-              {wheel && <TopicEChart key="wheel" option={wheel.option} style={WHEEL_STYLE} onEvents={wheelEvents} />}
-              {tree && <TopicEChart key={`tree-${treeLayout}-${treeMode.revision}`} option={tree.option} style={treeStyle(treeLayout, tree.visibleLeaves)} onEvents={treeEvents} />}
-            </Suspense>}
+          {view === 'map'
+            ? chunkData
+              ? <Suspense fallback={chartFallback}>
+                <TopicMapView profile={profile} language={language} theme={theme} hierarchy={hierarchy} chunks={chunkData} labels={labels}
+                  sharedLlm={sharedLlm} onOpenLlmSettings={onOpenLlmSettings} selectedKey={selected?.kind === 'chunk' ? selected.id : undefined}
+                  onSelectChunk={selectChunk} onSelectTopic={(id) => setSelected({ kind: 'topic', id })} />
+              </Suspense>
+              : <div className="field__hint topicWheel__chartLoading">{t('kgMapNeedChunks')}</div>
+            : wheel?.items.length === 0
+              ? <div className="field__hint topicWheel__chartLoading">{t('kgWheelEmpty')}</div>
+              : <Suspense fallback={chartFallback}>
+                {wheel && <TopicEChart key="wheel" option={wheel.option} style={WHEEL_STYLE} onEvents={wheelEvents} />}
+                {tree && <TopicEChart key={`tree-${treeLayout}-${treeMode.revision}`} option={tree.option} style={treeStyle(treeLayout, tree.visibleLeaves)} onEvents={treeEvents} />}
+              </Suspense>}
         </div>
         <aside className="topicWheel__details" aria-label={t('kgWheelDetails')}>
           <h4 className="kgInspector__caption">{t('kgWheelDetails')}</h4>
@@ -368,7 +381,7 @@ export function TopicHierarchyView({ profile, indexName, definition, language, t
           </>}
         </aside>
       </div>}
-    <p className="field__hint">{t(view === 'tree' ? 'kgTreeHint' : 'kgWheelHint')}</p>
+    {view !== 'map' && <p className="field__hint">{t(view === 'tree' ? 'kgTreeHint' : 'kgWheelHint')}</p>}
     {chunkState.status !== 'ready' && <p className="field__hint">{fill(t('kgWheelChunksHint'), { max: MAX_WHEEL_CHUNKS })}</p>}
   </div>
 }

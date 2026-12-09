@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import type { ConnectionProfile } from '../../lib/model'
+import type { SharedLlmConfig } from '../../hooks/useSharedLlmConfig'
 import {
   createOrUpdateKnowledgeSource, getIndexDefinition, getKnowledgeSource, indexDocuments,
   listIndexes, listKnowledgeSources, queryKnowledgeGraph, searchDocuments, type JsonValue, type RestResult,
@@ -76,7 +77,7 @@ function GraphSelectionDetails({ record, definition, language, theme }: {
   </section>
 }
 
-export function KnowledgeGraphPlayground({ active = true, profile, language, theme, ontologyJson, onOntologyChange, onOpenOntology }: {
+export function KnowledgeGraphPlayground({ active = true, profile, language, theme, ontologyJson, onOntologyChange, onOpenOntology, sharedLlm, onOpenLlmSettings }: {
   active?: boolean
   profile: ConnectionProfile | null
   language: Language
@@ -84,6 +85,9 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
   ontologyJson: string
   onOntologyChange: (value: string) => void
   onOpenOntology: () => void
+  /** The LLM profiles; the topic map embeds a question with one of its embedding profiles. */
+  sharedLlm?: SharedLlmConfig
+  onOpenLlmSettings?: () => void
 }) {
   const t = (key: keyof typeof translations.ja) => translations[language][key]
   const [indexes, setIndexes] = useState<GraphIndexResource[]>([])
@@ -100,7 +104,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
   const [draft, setDraft] = useState('[]')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showInspector, setShowInspector] = useState(true)
-  const [view, setView] = useState<'graph' | 'wheel' | 'tree'>('graph')
+  const [view, setView] = useState<'graph' | 'wheel' | 'tree' | 'map'>('graph')
   const [topicViewOpenedFor, setTopicViewOpenedFor] = useState('')
   const inspectorId = useId()
   const editHintId = useId()
@@ -202,7 +206,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
   const activeView = topicDefinition ? view : 'graph'
   const topicViewMounted = topicDefinition !== null && (activeView !== 'graph' || topicViewOpenedFor === loadedIndexName)
   const inspectorVisible = showInspector && activeView === 'graph'
-  function selectView(next: 'graph' | 'wheel' | 'tree') {
+  function selectView(next: 'graph' | 'wheel' | 'tree' | 'map') {
     setView(next)
     if (next !== 'graph') setTopicViewOpenedFor(loadedIndexName)
   }
@@ -576,6 +580,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
               { id: 'graph', icon: 'bi-diagram-3', label: t('kgViewGraph') },
               { id: 'wheel', icon: 'bi-pie-chart', label: t('kgViewWheel') },
               { id: 'tree', icon: 'bi-list-nested', label: t('kgViewTree') },
+              { id: 'map', icon: 'bi-map', label: t('kgViewMap') },
             ] as const).map((item) => <button key={item.id} type="button" role="tab" id={`${inspectorId}-view-${item.id}`}
               aria-selected={activeView === item.id} aria-controls={`${inspectorId}-view-panel-${item.id === 'graph' ? 'graph' : 'topic'}`}
               className={`btn btn--tab${activeView === item.id ? ' btn--active' : ''}`} onClick={() => selectView(item.id)}>
@@ -612,7 +617,7 @@ export function KnowledgeGraphPlayground({ active = true, profile, language, the
           </div>
           {topicViewMounted && topicDefinition && <div id={`${inspectorId}-view-panel-topic`} role="tabpanel" aria-labelledby={`${inspectorId}-view-${activeView}`} hidden={activeView === 'graph'}>
             <TopicHierarchyView key={loadedIndexName} profile={profile} indexName={loadedIndexName} definition={topicDefinition} language={language} theme={theme}
-              view={activeView === 'tree' ? 'tree' : 'wheel'} />
+              view={activeView === 'graph' ? 'wheel' : activeView} sharedLlm={sharedLlm} onOpenLlmSettings={onOpenLlmSettings} />
           </div>}
           {loadedKind === 'topic' && <section className="kgAdvanced kgTopics">
             <h4 className="section__subtitle">{t('kgTopicList')} <span className="kgCount">{topicTitles.rows.length}</span></h4>

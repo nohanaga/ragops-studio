@@ -80,7 +80,7 @@ export function pcaReduce2D(vectors: Float32Array[]): PcaResult {
 /**
  * Seeded pseudo-random number generator (mulberry32).
  */
-function seededRng(seed: number): () => number {
+export function seededRng(seed: number): () => number {
   let s = seed | 0
   return () => {
     s = (s + 0x6D2B79F5) | 0
