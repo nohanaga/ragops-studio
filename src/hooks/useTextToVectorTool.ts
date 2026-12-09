@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import type { TranslationKey } from '../lib/translations'
 import type { SharedLlmConfig } from './useSharedLlmConfig'
 import { buildEmbeddingsUrl, buildProviderAuthHeaders, PROVIDER_DEFAULTS } from '../lib/llmProvider'
+import { resolveLlmAuth } from '../lib/llmAuth'
 
 type Translator = (key: TranslationKey) => unknown
 
@@ -68,7 +69,7 @@ export function useTextToVectorTool(args: { t: Translator; sharedLlm: SharedLlmC
       const url = buildEmbeddingsUrl(config)
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        ...buildProviderAuthHeaders(auth, llm.provider),
+        ...buildProviderAuthHeaders(await resolveLlmAuth(auth), llm.provider),
       }
 
       const body: Record<string, unknown> = {

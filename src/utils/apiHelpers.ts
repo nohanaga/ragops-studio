@@ -297,7 +297,7 @@ export function buildCurlForRun(run: Run, requestBodyText: string, language: Lan
   headers.push('-H "content-type: application/json"')
   headers.push('-H "x-ms-client-request-id: <CLIENT_REQUEST_ID>"')
   if (run.context.authType === 'apiKey') headers.push('-H "api-key: <API_KEY>"')
-  if (run.context.authType === 'bearer') headers.push('-H "Authorization: Bearer <BEARER_TOKEN>"')
+  if (run.context.authType === 'bearer' || run.context.authType === 'azureIdentity') headers.push('-H "Authorization: Bearer <BEARER_TOKEN>"')
   headers.push('-H "x-ms-query-source-authorization: <QUERY_SOURCE_AUTHZ>"')
 
   let url = ''

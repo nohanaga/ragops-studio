@@ -797,6 +797,59 @@
   overflow-wrap: anywhere;
 }
 
+.topicMap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topicMap__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px 12px;
+}
+
+.topicMap__question,
+.topicMap__results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topicMap__stage {
+  position: relative;
+}
+
+.topicMap__canvas {
+  display: block;
+  width: 100%;
+  height: clamp(420px, 62vh, 680px);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  cursor: grab;
+  touch-action: none;
+}
+
+.topicMap__canvas:active {
+  cursor: grabbing;
+}
+
+.topicMap__tip {
+  position: absolute;
+  z-index: 4;
+  max-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 11px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 @container kg-workbench (max-width: 850px) {
   .topicWheel__body {
     grid-template-columns: minmax(0, 1fr);

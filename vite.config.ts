@@ -3,7 +3,8 @@
  *
  * Includes a development proxy to Azure AI Search endpoints to avoid CORS issues,
  * support enterprise proxy environments, and expose a local-only ACA deployment
- * endpoint for the Custom Skill LiveEditor.
+ * endpoint for the Custom Skill LiveEditor. The proxy can also attach Microsoft
+ * Entra ID tokens from DefaultAzureCredential (see scripts/dev/azureIdentityPlugin.ts).
  */
 
 import { spawn } from 'node:child_process'
@@ -13,6 +14,20 @@ import process from 'node:process'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fetch as undiciFetch, ProxyAgent } from 'undici'
+
+import {
+  AZURE_IDENTITY_PLACEHOLDER,
+  AZURE_IDENTITY_PROXY_HEADER,
+  AZURE_IDENTITY_PROXY_HEADER_VALUE,
+} from './src/lib/azureIdentityShared'
+import {
+  azureIdentityPlugin,
+  formatAzureIdentityError,
+  getAzureAccessToken,
+  isTrustedLocalRequest,
+  resolveAzureScopeForHost,
+} from './scripts/dev/azureIdentityPlugin'
+import { resolveProxyUpstream } from './scripts/dev/proxyUpstream'
 
 /**
  * Allow-list for proxy targets.
@@ -503,8 +518,15 @@ function aiSearchDynamicProxyPlugin(): Plugin {
             return
           }
 
-          // Preserve the original path/query under /api-proxy.
-          const upstream = new URL(req.url ?? '/', targetUrl.origin)
+          // Preserve the original path/query under /api-proxy. A path that would leave the validated origin
+          // (for example `//other.example/x`) is refused: credentials are attached by the validated host.
+          const upstream = resolveProxyUpstream(req.url ?? '/', targetUrl)
+          if (!upstream) {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ error: { message: 'The request path must stay on the x-ais-proxy-target origin' } }))
+            return
+          }
 
           const method = String(req.method ?? 'GET').toUpperCase()
           let body: Buffer | undefined
@@ -530,8 +552,45 @@ function aiSearchDynamicProxyPlugin(): Plugin {
             if (key === 'referer') continue
             if (key === 'content-length') continue
             if (key === 'x-ais-proxy-target') continue
+            if (key === AZURE_IDENTITY_PROXY_HEADER) continue
             if (Array.isArray(v)) headers.set(k, v.join(','))
             else headers.set(k, String(v))
+          }
+
+          // Azure sign-in mode: attach the token from DefaultAzureCredential here
+          // so the browser never has to hold it.
+          const useAzureIdentity =
+            String(req.headers[AZURE_IDENTITY_PROXY_HEADER] ?? '').trim() === AZURE_IDENTITY_PROXY_HEADER_VALUE
+          const useAzureIdentityForQuerySource =
+            String(req.headers['x-ms-query-source-authorization'] ?? '').trim() === AZURE_IDENTITY_PLACEHOLDER
+          if (useAzureIdentity || useAzureIdentityForQuerySource) {
+            const reject = (statusCode: number, error: { code?: string; message: string }) => {
+              res.statusCode = statusCode
+              res.setHeader('content-type', 'application/json')
+              res.end(JSON.stringify({ error }))
+            }
+            const scope = resolveAzureScopeForHost(host)
+            if (!scope) {
+              reject(400, { message: 'Azure sign-in mode does not support this upstream host.' })
+              return
+            }
+            if (!isTrustedLocalRequest(req)) {
+              reject(403, { message: 'Azure sign-in mode accepts local requests only.' })
+              return
+            }
+            try {
+              const accessToken = await getAzureAccessToken(scope)
+              if (useAzureIdentity) headers.set('authorization', `Bearer ${accessToken.token}`)
+              if (useAzureIdentityForQuerySource) headers.set('x-ms-query-source-authorization', accessToken.token)
+            } catch (e) {
+              const detail = formatAzureIdentityError(e)
+              server.config.logger.error(`[ai-search-proxy] Azure sign-in failed: ${detail}`)
+              reject(401, {
+                code: 'azure_identity_unavailable',
+                message: `Azure sign-in failed. Run "az login" (or configure another DefaultAzureCredential source) and retry. ${detail}`,
+              })
+              return
+            }
           }
 
           // One retry for explicitly-idempotent requests.
@@ -619,7 +678,7 @@ function aiSearchDynamicProxyPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   // React fast-refresh + JSX transform.
-  plugins: [react(), aiSearchDynamicProxyPlugin(), acaLocalDeployPlugin()],
+  plugins: [react(), aiSearchDynamicProxyPlugin(), acaLocalDeployPlugin(), azureIdentityPlugin()],
 
   // Build-time chunking.
   // NOTE: Be conservative with manual chunking to avoid circular chunk dependencies

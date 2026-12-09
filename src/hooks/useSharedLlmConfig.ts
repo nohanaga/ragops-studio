@@ -147,6 +147,7 @@ function resolveProfile(
       return { mode: 'apiKey', apiKey: 'none' }
     }
     const effective = provider === 'openai' ? 'apiKey' : authMode
+    if (effective === 'azureIdentity') return { mode: 'azureIdentity' }
     return effective === 'bearer'
       ? { mode: 'bearer', bearerToken }
       : { mode: 'apiKey', apiKey }

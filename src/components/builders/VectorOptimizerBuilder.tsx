@@ -8,7 +8,9 @@
 import { useMemo, useState } from 'react'
 
 import { translations } from '../../lib/translations'
-import { buildAadCliCommand, buildLlmAuthHeaders, type LlmAuthMode } from '../../lib/llmAuth'
+import { buildAadCliCommand, buildLlmAuthHeaders, resolveLlmAuth, type LlmAuthMode } from '../../lib/llmAuth'
+import { isAzureIdentitySupported } from '../../lib/azureIdentity'
+import { AzureIdentityStatusNotice } from '../AzureIdentityStatusNotice'
 
 type TranslationKey = keyof typeof translations.ja
 
@@ -161,9 +163,13 @@ export function VectorOptimizerBuilder(props: {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...buildLlmAuthHeaders(
-          textToVectorAuthMode === 'bearer'
-            ? { mode: 'bearer', bearerToken: textToVectorBearerToken }
-            : { mode: 'apiKey', apiKey: textToVectorApiKey },
+          await resolveLlmAuth(
+            textToVectorAuthMode === 'azureIdentity'
+              ? { mode: 'azureIdentity' }
+              : textToVectorAuthMode === 'bearer'
+                ? { mode: 'bearer', bearerToken: textToVectorBearerToken }
+                : { mode: 'apiKey', apiKey: textToVectorApiKey },
+          ),
         ),
       }
 
@@ -394,15 +400,22 @@ export function VectorOptimizerBuilder(props: {
           <select
             className="field__input"
             value={textToVectorAuthMode}
-            onChange={(e) => setTextToVectorAuthMode(e.target.value === 'bearer' ? 'bearer' : 'apiKey')}
+            onChange={(e) => setTextToVectorAuthMode(e.target.value as LlmAuthMode)}
             disabled={textToVectorLoading}
           >
             <option value="apiKey">apiKey</option>
             <option value="bearer">bearer (Entra ID)</option>
+            {(isAzureIdentitySupported() || textToVectorAuthMode === 'azureIdentity') && (
+              <option value="azureIdentity">{t('authTypeAzureIdentity')}</option>
+            )}
           </select>
         </label>
 
-        {textToVectorAuthMode === 'apiKey' ? (
+        {textToVectorAuthMode === 'azureIdentity' ? (
+          <div className="field--mb16">
+            <AzureIdentityStatusNotice t={t} rolesKey="azureIdentityRolesOpenAi" />
+          </div>
+        ) : textToVectorAuthMode === 'apiKey' ? (
           <label className="field field--mb16">
             <span className="field__label">
               {t('textToVectorApiKeyLabel')}

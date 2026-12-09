@@ -151,6 +151,16 @@ ragops-studio/
 - Azure AI Search CORS is limited. Microsoft documentation notes that, **for security reasons, only query APIs support CORS** (configured via index `corsOptions`).
 - `npm run dev` includes a development proxy to avoid CORS during local development. `npm run preview` serves the production build and will make direct browser requests unless you provide a back-end/proxy.
 
+## Azure sign-in (DefaultAzureCredential)
+
+Instead of pasting bearer tokens, the app can use the Azure sign-in of the machine that runs `npm run dev`. The dev server gets tokens with `DefaultAzureCredential` from `@azure/identity`, so signing in beforehand (for example with `az login`) is enough.
+
+- **Where to select it**: choose "Azure sign-in (DefaultAzureCredential)" for the connection `authType`, the LLM profile auth mode, Text to Vector in the Vector Optimizer, and the storage option in the Skill Pipeline debug run. `x-ms-query-source-authorization` can also use the signed-in user's token automatically.
+- **Token handling**: the dev proxy (`/api-proxy`) attaches Azure AI Search and Blob Storage tokens on the server side, so they never reach the browser. Azure OpenAI is called directly from the browser, so only that token is kept in memory and refreshed before it expires. Nothing is written to IndexedDB or localStorage.
+- **Credential order**: environment variables, Workload Identity, Managed Identity, Visual Studio Code, Azure CLI, Azure PowerShell, Azure Developer CLI, then the broker ([Learn](https://learn.microsoft.com/azure/developer/javascript/sdk/authentication/credential-chains)). To use developer tools only, set `AZURE_TOKEN_CREDENTIALS=dev` before starting the server.
+- **Required roles**: the signed-in account needs roles on Azure AI Search (for example Search Service Contributor and Search Index Data Contributor), Azure OpenAI (Cognitive Services OpenAI User), and Blob Storage (for example Storage Blob Data Reader).
+- **Limits**: available only with `npm run dev` and `*.search.windows.net`, `*.search.azure.com`, or `*.blob.core.windows.net` endpoints. The related endpoints accept loopback (localhost) requests only, so a server exposed with `vite --host` does not hand tokens to other machines.
+
 ## Contributing
 
 This project is a personally maintained community project, but it welcomes constructive and safe participation by following the contribution principles used by Microsoft Open Source where applicable.

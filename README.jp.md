@@ -151,6 +151,16 @@ ragops-studio/
 - Azure AI Search の CORS は制限があります。Microsoft のドキュメントでは、**セキュリティ上の理由により CORS をサポートするのはクエリ API のみ**（インデックスの `corsOptions` で設定）とされています。
 - `npm run dev` には、ローカル開発時の CORS 回避のための開発プロキシが含まれます。一方 `npm run preview` はビルド成果物を配信するため、バックエンド/プロキシが無い場合はブラウザから直接リクエストされ CORS で失敗します。
 
+## Azure ログイン (DefaultAzureCredential)
+
+Bearer トークンを手入力する代わりに、`npm run dev` を起動したマシンの Azure サインイン情報を自動的に使用できます。開発サーバーが `@azure/identity` の `DefaultAzureCredential` でトークンを取得するため、`az login` などで事前にサインインしておくだけで利用できます。
+
+- **選択場所**: 接続設定の `authType`、LLM プロファイルの認証方式、Vector Optimizer の Text to Vector、Skill Pipeline のデバッグ実行 (ストレージ) で「Azure ログイン (DefaultAzureCredential)」を選択します。`x-ms-query-source-authorization` にも、サインイン中のユーザーのトークンを自動的に使用するオプションがあります。
+- **トークンの扱い**: Azure AI Search と Blob Storage のトークンは開発プロキシ (`/api-proxy`) がサーバー側で付与するため、ブラウザには渡りません。Azure OpenAI はブラウザから直接呼び出すため、有効期限の前に自動更新されるトークンをメモリ上でのみ保持します。いずれも IndexedDB や localStorage には保存されません。
+- **資格情報の探索順**: 環境変数、Workload Identity、Managed Identity、Visual Studio Code、Azure CLI、Azure PowerShell、Azure Developer CLI、ブローカーの順です ([Learn](https://learn.microsoft.com/azure/developer/javascript/sdk/authentication/credential-chains))。開発者ツールだけを使う場合は、起動前に環境変数 `AZURE_TOKEN_CREDENTIALS=dev` を設定してください。
+- **必要なロール**: サインイン中のアカウントに、Azure AI Search (Search Service Contributor、Search Index Data Contributor など)、Azure OpenAI (Cognitive Services OpenAI User)、Blob Storage (Storage Blob Data Reader など) のロールが必要です。
+- **制約**: `npm run dev` で、かつ `*.search.windows.net`、`*.search.azure.com`、`*.blob.core.windows.net` のエンドポイントの場合のみ使用できます。関連するエンドポイントはループバック (localhost) からのリクエストに限定されており、`vite --host` などで公開した場合も他の端末にはトークンを渡しません。
+
 ## 貢献
 
 このプロジェクトは個人管理のコミュニティプロジェクトですが、Microsoft Open Source で示されている貢献の考え方を参考に、建設的で安全な参加を歓迎します。

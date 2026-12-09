@@ -30,6 +30,8 @@ import {
   type StorageAuthMode,
 } from '../../lib/azureBlobStorage'
 import { translations, type Language } from '../../lib/translations'
+import { AZURE_IDENTITY_PLACEHOLDER, isAzureIdentitySupported } from '../../lib/azureIdentity'
+import { AzureIdentityStatusNotice } from '../AzureIdentityStatusNotice'
 import { ExpandableCodeMirror } from '../viewers/ExpandableCodeMirror'
 import { JsonViewer } from '../viewers/JsonViewer'
 import {
@@ -39,6 +41,7 @@ import {
   DEBUG_RUNNER_STORAGE_AUTH_MODE_KEY,
   DEBUG_RUNNER_STORAGE_ACCOUNT_NAME_KEY,
   DEBUG_RUNNER_STORAGE_BEARER_TOKEN_KEY,
+  DEBUG_RUNNER_STORAGE_USE_AZURE_IDENTITY_KEY,
   DEBUG_RUNNER_STORAGE_RESOURCE_ID_KEY,
 } from '../../app/constants'
 import {
@@ -349,6 +352,9 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [storageAccountName, _setStorageAccountName] = useState(() => loadPersistedString(DEBUG_RUNNER_STORAGE_ACCOUNT_NAME_KEY))
   const [storageBearerToken, setStorageBearerToken] = useState(() => loadPersistedString(DEBUG_RUNNER_STORAGE_BEARER_TOKEN_KEY))
+  const [storageUseAzureIdentity, setStorageUseAzureIdentity] = useState(() => loadPersistedString(DEBUG_RUNNER_STORAGE_USE_AZURE_IDENTITY_KEY) === 'true')
+  // The dev proxy swaps the placeholder for a DefaultAzureCredential token, so no token is typed or stored.
+  const effectiveStorageBearerToken = storageUseAzureIdentity ? AZURE_IDENTITY_PLACEHOLDER : storageBearerToken.trim()
   const [storageResourceId, setStorageResourceId] = useState(() => loadPersistedString(DEBUG_RUNNER_STORAGE_RESOURCE_ID_KEY))
   const [containerName, setContainerName] = useState(() => loadPersistedString(DEBUG_RUNNER_BLOB_CONTAINER_KEY))
   const [virtualFolder, setVirtualFolder] = useState(() => loadPersistedString(DEBUG_RUNNER_BLOB_PATH_KEY))
@@ -368,6 +374,10 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
   useEffect(() => {
     persistString(DEBUG_RUNNER_STORAGE_BEARER_TOKEN_KEY, storageBearerToken)
   }, [storageBearerToken])
+
+  useEffect(() => {
+    persistString(DEBUG_RUNNER_STORAGE_USE_AZURE_IDENTITY_KEY, String(storageUseAzureIdentity))
+  }, [storageUseAzureIdentity])
 
   useEffect(() => {
     persistString(DEBUG_RUNNER_STORAGE_RESOURCE_ID_KEY, storageResourceId)
@@ -887,7 +897,7 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
   // JSON back to enrichment-tree field names, and feeds the result into the
   // same `onFetchedDocs` callback so the Enrichment Tree can display values.
   const fetchProjections = async (): Promise<boolean> => {
-    if (storageAuthMode === 'managedIdentity' && !storageBearerToken.trim()) {
+    if (storageAuthMode === 'managedIdentity' && !effectiveStorageBearerToken) {
       // Managed Identity mode — client-side blob access needs a Storage Bearer Token.
       // Fall back to fetchDocs (Search API) instead.
       setMessage({ type: 'info', text: t('spbDebugMsgProjectionSkippedNoToken') })
@@ -915,7 +925,7 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
         const match = storageResourceId.match(/storageAccounts\/([^/;]+)/i)
         const accountName = match ? match[1] : storageAccountName.trim()
         blobEndpoint = `https://${accountName}.blob.core.windows.net`
-        bearerToken = storageBearerToken.trim()
+        bearerToken = effectiveStorageBearerToken
       } else {
         const connInfo = parseStorageConnectionString(storageConnectionString)
         if (!connInfo) {
@@ -1020,11 +1030,11 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
       if (ksProjectionEnabled && ksContainerName.trim()) {
         try {
           if (storageAuthMode === 'managedIdentity') {
-            if (storageBearerToken.trim()) {
+            if (effectiveStorageBearerToken) {
               const match = storageResourceId.match(/storageAccounts\/([^/;]+)/i)
               const accountName = match ? match[1] : storageAccountName.trim()
               const blobEndpoint = `https://${accountName}.blob.core.windows.net`
-              await deleteContainer({ blobEndpoint, containerName: ksContainerName.trim(), bearerToken: storageBearerToken.trim() })
+              await deleteContainer({ blobEndpoint, containerName: ksContainerName.trim(), bearerToken: effectiveStorageBearerToken })
               actions.deleteKsContainer = { ok: true, container: ksContainerName.trim() } as unknown as JsonValue
             } else {
               actions.deleteKsContainer = { ok: false, skipped: true, reason: 'No Storage Bearer Token — KS container not deleted' } as unknown as JsonValue
@@ -1361,6 +1371,20 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
             <i className="bi bi-info-circle" style={{ marginRight: 4 }}></i>
             {t('spbDebugStorageManagedIdentityHint')}
           </div>
+          {(isAzureIdentitySupported() || storageUseAzureIdentity) && (
+            <label className="agenticKsOption">
+              <input
+                className="agenticKsOption__checkbox"
+                type="checkbox"
+                checked={storageUseAzureIdentity}
+                onChange={(e) => setStorageUseAzureIdentity(e.target.checked)}
+              />
+              <span>{t('spbDebugStorageUseAzureIdentity')}</span>
+            </label>
+          )}
+          {storageUseAzureIdentity ? (
+            <AzureIdentityStatusNotice t={t} rolesKey="azureIdentityRolesStorage" />
+          ) : (
           <details style={{ fontSize: 12 }}>
             <summary style={{ cursor: 'pointer', fontWeight: 500, color: 'var(--text-muted)' }}>
               {t('spbDebugStorageBearerTokenOptional')}
@@ -1382,6 +1406,7 @@ export const SkillPipelineDebugRunner = forwardRef<SkillPipelineDebugRunnerHandl
               </div>
             </div>
           </details>
+          )}
         </div>
       )}
 

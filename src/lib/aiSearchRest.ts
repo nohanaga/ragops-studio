@@ -6,6 +6,12 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import {
+  AZURE_IDENTITY_PLACEHOLDER,
+  AZURE_IDENTITY_PROXY_HEADER,
+  AZURE_IDENTITY_PROXY_HEADER_VALUE,
+  AZURE_IDENTITY_UNAVAILABLE_MESSAGE,
+} from './azureIdentity';
 import type { ConnectionProfile, SearchApiVersion } from './model';
 import { getSearchApiCapabilities } from './searchApiCapabilities';
 import { translations, type Language } from './translations';
@@ -122,12 +128,29 @@ function normalizeRawEndpoint(endpoint: string): string {
 }
 
 function getQuerySourceAuthorizationHeaderValue(profile: ConnectionProfile): string | null {
+  if (profile.querySourceAuthorizationMode === 'azureIdentity') {
+    if (profile.useQuerySourceAuthorization !== true) return null;
+    // The dev proxy swaps this placeholder for the signed-in user's token.
+    if (!isUsingDevProxy(profile)) throw new Error(AZURE_IDENTITY_UNAVAILABLE_MESSAGE);
+    return AZURE_IDENTITY_PLACEHOLDER;
+  }
   const value = profile.querySourceAuthorization?.trim();
   if (!value) return null;
   // Backward compatibility: if the flag is missing in existing data,
   // send the header when a value is present (legacy behavior).
   if (profile.useQuerySourceAuthorization === false) return null;
   return value;
+}
+
+/**
+ * Whether a request whose dev-proxy attempt failed at the network level may be sent again directly to the service.
+ * Azure sign-in (the connection or the query-source authorization) works only through the dev proxy, which attaches the
+ * token: a direct request would carry no credential, or not the selected user's, so the original error is reported instead.
+ */
+function canRetryDirectly(profile: ConnectionProfile, querySourceAuthorization: string | null): boolean {
+  return isUsingDevProxy(profile)
+    && profile.authType !== 'azureIdentity'
+    && querySourceAuthorization !== AZURE_IDENTITY_PLACEHOLDER;
 }
 
 function makeAuthHeaders(
@@ -142,6 +165,16 @@ function makeAuthHeaders(
   if (profile.authType === 'apiKey') {
     if (!profile.apiKey) throw new Error(tr(lang, 'restErrorApiKeyUnset'));
     return proxyTarget ? { 'api-key': profile.apiKey, 'x-ais-proxy-target': proxyTarget } : { 'api-key': profile.apiKey };
+  }
+
+  if (profile.authType === 'azureIdentity') {
+    // Only the dev proxy can attach the token; a direct request has no credential.
+    if (!useDevProxy) return {};
+    if (!proxyTarget) throw new Error(tr(lang, 'restErrorAzureIdentityDevProxyOnly'));
+    return {
+      [AZURE_IDENTITY_PROXY_HEADER]: AZURE_IDENTITY_PROXY_HEADER_VALUE,
+      'x-ais-proxy-target': proxyTarget,
+    };
   }
 
   if (profile.authType === 'bearer') {
@@ -362,7 +395,7 @@ export async function searchDocuments(input: {
 
     // In some debug-runner environments, `/api-proxy` is not reachable.
     // Fall back once to the direct endpoint when the proxy path fails at network level.
-    if (isUsingDevProxy(input.profile)) {
+    if (canRetryDirectly(input.profile, qsa)) {
       try {
         res = await fetch(fallbackUrl, {
           method: 'POST',
@@ -480,7 +513,7 @@ async function postIndexDocumentsOperation(input: {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
 
-    if (isUsingDevProxy(input.profile)) {
+    if (canRetryDirectly(input.profile, qsa)) {
       try {
         res = await fetch(fallbackUrl, {
           method: 'POST',

@@ -68,6 +68,9 @@ export const DEBUG_RUNNER_STORAGE_ACCOUNT_NAME_KEY = 'ragops:debugRunner:storage
 /** localStorage key for Debug Runner storage bearer token (bearer mode) */
 export const DEBUG_RUNNER_STORAGE_BEARER_TOKEN_KEY = 'ragops:debugRunner:storageBearerToken'
 
+/** localStorage key for the Debug Runner flag that uses Azure sign-in (DefaultAzureCredential) instead of a pasted Storage bearer token */
+export const DEBUG_RUNNER_STORAGE_USE_AZURE_IDENTITY_KEY = 'ragops:debugRunner:storageUseAzureIdentity'
+
 /** localStorage key for Debug Runner storage Resource ID (bearer mode, for data source / KS) */
 export const DEBUG_RUNNER_STORAGE_RESOURCE_ID_KEY = 'ragops:debugRunner:storageResourceId'
 

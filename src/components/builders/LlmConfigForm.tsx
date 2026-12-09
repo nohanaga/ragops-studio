@@ -11,6 +11,9 @@ import type { TranslationKey } from '../../lib/translations'
 import type { LlmProviderType } from '../../lib/llmProvider'
 import { LLM_PROVIDER_LABELS, LLM_PROVIDER_OPTIONS, PROVIDER_DEFAULTS, LOCAL_PROVIDERS, guessMaxInputTokens } from '../../lib/llmProvider'
 import type { Language } from '../../lib/translations'
+import type { LlmAuthMode } from '../../lib/llmAuth'
+import { isAzureIdentitySupported } from '../../lib/azureIdentity'
+import { AzureIdentityStatusNotice } from '../AzureIdentityStatusNotice'
 
 export interface LlmConfigFormProps {
   profile: LlmModelProfile
@@ -58,7 +61,7 @@ export function LlmConfigForm({ profile, onChange, language, t, disabled = false
             if (LOCAL_PROVIDERS.has(v) && !profile.endpoint.trim()) {
               updates.endpoint = PROVIDER_DEFAULTS[v].endpoint
             }
-            if ((v === 'openai' || LOCAL_PROVIDERS.has(v)) && profile.authMode === 'bearer') {
+            if ((v === 'openai' || LOCAL_PROVIDERS.has(v)) && profile.authMode !== 'apiKey') {
               updates.authMode = 'apiKey'
             }
             patch(updates)
@@ -93,17 +96,20 @@ export function LlmConfigForm({ profile, onChange, language, t, disabled = false
             className="field__input"
             value={profile.authMode}
             onChange={(e: ChangeEvent<HTMLSelectElement>) =>
-              patch({ authMode: e.target.value === 'bearer' ? 'bearer' : 'apiKey' })
+              patch({ authMode: e.target.value as LlmAuthMode })
             }
             disabled={disabled}
           >
             <option value="apiKey">apiKey</option>
             <option value="bearer">bearer (Entra ID)</option>
+            {(isAzureIdentitySupported() || profile.authMode === 'azureIdentity') && (
+              <option value="azureIdentity">{t('authTypeAzureIdentity')}</option>
+            )}
           </select>
         </label>
       )}
 
-      {!isLocal && ((profile.provider === 'openai' || profile.authMode === 'apiKey') ? (
+      {!isLocal && (profile.provider === 'openai' || profile.authMode === 'apiKey') && (
         <label className="field">
           <span className="field__label">{t('edgLlmApiKeyLabel')}</span>
           <input
@@ -114,7 +120,9 @@ export function LlmConfigForm({ profile, onChange, language, t, disabled = false
             disabled={disabled}
           />
         </label>
-      ) : (
+      )}
+
+      {!isLocal && profile.provider !== 'openai' && profile.authMode === 'bearer' && (
         <label className="field">
           <span className="field__label">{t('llmBearerTokenLabel')}</span>
           <input
@@ -126,7 +134,11 @@ export function LlmConfigForm({ profile, onChange, language, t, disabled = false
             disabled={disabled}
           />
         </label>
-      ))}
+      )}
+
+      {!isLocal && profile.provider !== 'openai' && profile.authMode === 'azureIdentity' && (
+        <AzureIdentityStatusNotice t={t} rolesKey="azureIdentityRolesOpenAi" />
+      )}
 
       {!hideDeployment && (
         <label className="field">

@@ -4,6 +4,7 @@
  * These types are used across UI, persistence (IndexedDB), and REST operations.
  */
 
+import type { LlmAuthMode } from './llmAuth'
 import type { LlmProviderType } from './llmProvider'
 
 /**
@@ -22,7 +23,7 @@ export interface LlmModelProfile {
   name: string
   provider: LlmProviderType
   endpoint: string
-  authMode: 'apiKey' | 'bearer'
+  authMode: LlmAuthMode
   apiKey: string
   bearerToken: string
   deployment: string
@@ -33,7 +34,11 @@ export interface LlmModelProfile {
   modelType?: LlmModelType
 }
 
-export type AuthType = 'apiKey' | 'bearer';
+/**
+ * `azureIdentity` signs in with DefaultAzureCredential (e.g. `az login`) in the
+ * dev server; the app never holds the token.
+ */
+export type AuthType = 'apiKey' | 'bearer' | 'azureIdentity';
 
 export type RunStatus = 'success' | 'error' | 'canceled';
 
@@ -84,6 +89,8 @@ export interface ConnectionProfile {
   apiKey?: string;
   bearerToken?: string;
   querySourceAuthorization?: string;
+  /** `azureIdentity` sends the signed-in user's token (attached by the dev proxy) instead of `querySourceAuthorization`. */
+  querySourceAuthorizationMode?: 'manual' | 'azureIdentity';
   useQuerySourceAuthorization?: boolean;
   enableElevatedRead?: boolean;
 }

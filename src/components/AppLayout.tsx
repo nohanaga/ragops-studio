@@ -1303,6 +1303,7 @@ export function AppLayout(props: {
                   profile={activeProfile} language={language} theme={theme}
                   ontologyJson={ontologyJson} onOntologyChange={setOntologyJson}
                   onOpenOntology={() => openGraphTool('ontology-editor')}
+                  sharedLlm={props.sharedLlm} onOpenLlmSettings={() => setIsLlmSettingsOpen(true)}
                 />
               </Suspense>
             </div>
